@@ -50,6 +50,7 @@ fn spawn_loops(app: Arc<state::App>) {
         let mut t = every(a.cfg.risk_refresh_s);
         loop {
             t.tick().await;
+            a.sync_visible_events();
             a.refresh_risk().await;
         }
     });

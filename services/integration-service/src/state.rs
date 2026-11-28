@@ -64,6 +64,7 @@ pub struct App {
     pub tokens: Mutex<HashMap<u64, (Instant, Value)>>,
     pub limiter: Mutex<HashMap<String, (u64, u32)>>,
     seq: AtomicU64,
+    visible_events: Mutex<Vec<String>>,
     rng: Mutex<u64>,
 }
 
@@ -80,6 +81,7 @@ impl App {
             tokens: Mutex::new(HashMap::new()),
             limiter: Mutex::new(HashMap::new()),
             seq: AtomicU64::new(1),
+            visible_events: Mutex::new(Vec::new()),
             rng: Mutex::new(cfg.mock_seed | 1),
             cfg,
         }
@@ -108,7 +110,21 @@ impl App {
             .clone();
         let now = Utc::now();
         f.items.retain(|e| e.closes_at.is_none_or(|c| c >= now));
+        let ids: Vec<String> = f.items.iter().map(|e| e.id.clone()).collect();
+        let mut visible = self
+            .visible_events
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if *visible != ids {
+            *visible = ids;
+            self.bump();
+        }
+        drop(visible);
         f
+    }
+
+    pub fn sync_visible_events(&self) {
+        self.health_feed();
     }
 
     pub fn risk_at(&self, lat: f64, lon: f64) -> Option<Risk> {
@@ -220,6 +236,7 @@ impl App {
             .and_then(|v| health::parse(&v).map_err(|e| ("invalid_response".to_string(), e)))
             .map(|v| v.into_iter().filter(|e| in_area(e.lat, e.lon)).collect());
         self.store(&self.health, res, now, health::SERVICE);
+        self.sync_visible_events();
     }
 
     fn store<T: PartialEq>(

@@ -147,12 +147,36 @@ async fn fake_partners(seen: Seen) -> String {
                             q["offset"],
                             h.get("x-api-key").unwrap().to_str().unwrap()
                         ));
-                        Json(serde_json::from_str::<Value>(health::SAMPLE).unwrap())
+                        Json(health_sample())
                     }
                 },
             ),
         );
     serve(app).await
+}
+
+fn event_times(i: usize) -> (String, String) {
+    let opens = Utc::now()
+        .date_naive()
+        .and_hms_opt(1, 0, 0)
+        .unwrap()
+        .and_utc()
+        + chrono::Duration::days(i as i64 + 1);
+    let closes = opens + chrono::Duration::hours(5);
+    (
+        partner_contracts::iso(opens),
+        partner_contracts::iso(closes),
+    )
+}
+
+fn health_sample() -> Value {
+    let mut v: Value = serde_json::from_str(health::SAMPLE).unwrap();
+    for (i, e) in v["data"].as_array_mut().unwrap().iter_mut().enumerate() {
+        let (opens, closes) = event_times(i);
+        e["opens_at"] = json!(opens);
+        e["closes_at"] = json!(closes);
+    }
+    v
 }
 
 struct Env {
@@ -280,7 +304,8 @@ async fn live_partners_are_combined_with_kotasiaga_risk() {
     );
     assert_eq!(d["slots_total"], 50);
     assert_eq!(d["organizer"], "Unit Uji Kampus");
-    assert_eq!(d["opens_at"], "2036-11-29T01:00:00Z");
+    assert_eq!(d["opens_at"], json!(event_times(0).0));
+    assert_eq!(d["closes_at"], json!(event_times(0).1));
     assert_eq!(
         d["needed_blood_types"],
         json!(["ab_negative", "o_negative"])
@@ -384,6 +409,23 @@ async fn closed_events_are_hidden_even_from_a_stale_feed() {
             .0,
         StatusCode::OK
     );
+}
+
+#[tokio::test]
+async fn seq_rises_when_an_event_closes() {
+    let e = env(&[], true).await;
+    e.app.sync_visible_events();
+    let before = e.app.seq();
+    e.app.sync_visible_events();
+    assert_eq!(e.app.seq(), before, "nothing changed");
+    e.app.health.write().unwrap().items[0].closes_at =
+        Some(Utc::now() - chrono::Duration::minutes(1));
+    e.app.sync_visible_events();
+    let after = e.app.seq();
+    assert!(after > before);
+    let (_, b) = call(&e.app, "GET", "/api/destination-points", &[K], None).await;
+    assert_eq!(b["meta"]["seq"], after);
+    assert_eq!(b["meta"]["total"], 1);
 }
 
 #[tokio::test]
