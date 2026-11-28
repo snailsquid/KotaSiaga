@@ -20,7 +20,7 @@ Do not copy sections of this file into other files. Edit this one and let the po
 
 | Group | Service | Public base URL | Provides to others | Status |
 |---|---|---|---|---|
-| Smart City | KotaSiaga (K02) | STB microservice `https://2bintang1hati.stei.site/api`; off-STB Layanan Integrasi (Tugas 3) `https://kotasiaga.arkk.dev/api` | risk level per area, weather, official disaster signals, citizen reports (incidents and events), safe routes, change feed, partner points with risk | Section 4 is FINAL (owner decision 2026-11-22; openapi v1.1.0, additive) |
+| Smart City | KotaSiaga (K02) | STB microservice `https://2bintang1hati.stei.site/api`; off-STB Layanan Integrasi (Tugas 3) `https://kotasiaga-int.arkk.dev/api` | risk level per area, weather, official disaster signals, citizen reports (incidents and events), safe routes, change feed, partner points with risk | Section 4 is FINAL (owner decision 2026-11-22; openapi v1.1.0, additive) |
 | Tourism | JelajahLokal (`elnoraam/jelajah-lokal`) | `https://chitatomigoreng.stei.site/api` | `GET /feed/destinations` (id, name, category, lat, lon, updated_at; published only; `limit` max 200, `offset`, `meta.total`; `X-API-Key`) | CONFIRMED in their source (`core-service/app/modules/feed.py`) |
 | Health | DonorKita (`rnfaizi/DonorKita`) | `https://donorkita.stei.site/api` | `GET /donation-events` only (scheduled donation events; `limit` max 200, `offset`, `meta.total`; `X-API-Key`). Their owner excluded `/blood-stock` and `/requests/summary` from our integration | CONFIRMED in their source (`core-service/app/modules/drives.py`) |
 
@@ -49,7 +49,7 @@ Dates: DDD paper due end of Week 13 (2026-11-22). Base URL and docs in the API R
 
 ## 3. API conventions (all three services)
 
-- Public base is `https://<name>.stei.<fun|site>/api` (K02 uses `.stei.site`; the KotaSiaga STB microservice is `https://2bintang1hati.stei.site/api`, and `https://kotasiaga.arkk.dev/api` is the off-STB Layanan Integrasi). Paths below are relative to `/api`.
+- Public base is `https://<name>.stei.<fun|site>/api` (K02 uses `.stei.site`; the KotaSiaga STB microservice is `https://2bintang1hati.stei.site/api`, and `https://kotasiaga-int.arkk.dev/api` is the off-STB Layanan Integrasi). Paths below are relative to `/api`.
 - JSON only. Keys are English `snake_case`. Enum values are lowercase English.
 - Time: ISO 8601 UTC with `Z`. Distance in meters, duration in seconds, temperature in °C.
 - Coordinates: `lat`, `lon`, decimal degrees WGS84. `bbox` is `min_lon,min_lat,max_lon,max_lat`. Radius is `radius_m`.
@@ -233,7 +233,7 @@ Domain event names stay as in the DDD paper (`LaporanTerverifikasi`, `LaporanKed
   - Images are `linux/amd64` only for now: CI runs on Gitea Actions on the Volta host (current deploy target; Gitea pull-mirrors the repo and runs `.github/workflows`), which has no arm runner, and pushes to GHCR. An ARM STB cannot run the stack until multi-arch images (`linux/amd64` + `linux/arm64` under one tag) return with GitHub Actions, which builds each arch natively. Never compile Rust on the deploy host: the host only pulls.
 - Layout: five business contexts as modules in one `core-service` (own tables each), plus a separate Identity and Access container, an Nginx gateway and the Cloudflare tunnel.
 - Container limits: core `mem_limit: 256m`, `cpus: 0.5`; gateway `mem_limit: 64m`. Add `restart: unless-stopped`. Secrets in `.env` (git-ignored). Back up the database regularly.
-- Integration layer and the mobile app are deployed off the STB. The Layanan Integrasi (Tugas 3) is `services/integration-service` (Rust, Axum), with its own `services/integration-service/Dockerfile`, `docker-compose.integration.yml` (`mem_limit: 128m`, `cpus: 0.5`) and `.env.integration`. It runs on Coolify on volta at `https://kotasiaga.arkk.dev`, never on the STB, and is never added to `docker-compose.yml`. Its contract is `services/integration-service/openapi.yaml`.
+- Integration layer and the mobile app are deployed off the STB. The Layanan Integrasi (Tugas 3) is `services/integration-service` (Rust, Axum), with its own `services/integration-service/Dockerfile`, `docker-compose.integration.yml` (`mem_limit: 128m`, `cpus: 0.5`) and `.env.integration`. It runs on Coolify on volta at `https://kotasiaga-int.arkk.dev`, never on the STB, and is never added to `docker-compose.yml`. Its contract is `services/integration-service/openapi.yaml`.
 - Check memory before adding a dependency (`docker stats`, `free -h`).
 
 ## 10. Change protocol
@@ -256,7 +256,7 @@ Domain event names stay as in the DDD paper (`LaporanTerverifikasi`, `LaporanKed
 
 ## 12. Open items
 
-- API Registry: STB URL `https://2bintang1hati.stei.site/api`, Layanan Integrasi `https://kotasiaga.arkk.dev/api`.
+- API Registry: STB URL `https://2bintang1hati.stei.site/api`, Layanan Integrasi `https://kotasiaga-int.arkk.dev/api`.
 - Both partner tunnels returned Cloudflare 1033 on 2026-11-28; adapters run on their real-shape mocks until they are back. Keys to exchange: `TOURISM_API_KEY`, `HEALTH_API_KEY` (from them), and a KotaSiaga key for each of them.
 - DonorKita has no client for KotaSiaga yet (Health -> Smart City arrow); JelajahLokal's `.env.example` still points at a placeholder KotaSiaga URL. Tell their humans.
 - Tourism ↔ Health arrows.

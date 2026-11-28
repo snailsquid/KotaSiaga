@@ -2,7 +2,7 @@ KOTASIAGA LAYANAN INTEGRASI (Tugas 3: Integrasi Layanan & Platform)
 =====================================================================
 TST x PWAM, class K02, Smart City group KotaSiaga. Test data only.
 
-  Layanan Integrasi (new service, off-STB):  https://kotasiaga.arkk.dev/api
+  Layanan Integrasi (new service, off-STB):  https://kotasiaga-int.arkk.dev/api
   KotaSiaga microservice (STB, Tugas 2):     https://2bintang1hati.stei.site/api
   Repository:                                https://github.com/snailsquid/KotaSiaga
   Source of the new service:                 services/integration-service/
@@ -37,7 +37,7 @@ What the combined service adds:
                                  v  HTTPS
         +---------------------------------------------------------+
         | Layanan Integrasi  (Rust, Tokio + Axum)  128 MB, 0.5 CPU|
-        | Coolify on volta, https://kotasiaga.arkk.dev   NOT STB  |
+        | Coolify on volta, https://kotasiaga-int.arkk.dev NOT STB|
         |                                                         |
         |  partner feeds (memory, last good copy, stale flag)     |
         |  risk per partner point (memory, refreshed every 30 s)  |
@@ -70,8 +70,8 @@ and the risk of every partner point (every 30 s). Requests read memory only, so 
 slow partner never makes the app slow.
 
 
-2. ENDPOINTS OF THE LAYANAN INTEGRASI (base https://kotasiaga.arkk.dev/api)
---------------------------------------------------------------------------
+2. ENDPOINTS OF THE LAYANAN INTEGRASI (base https://kotasiaga-int.arkk.dev/api)
+------------------------------------------------------------------------------
 
 Auth: app users send "Authorization: Bearer <jwt>" from /auth/login (checked
 against KotaSiaga /auth/me, cached 60 s). Server-to-server callers send an
@@ -137,7 +137,7 @@ risk_level / cell_id / rain_mm_h are null until KotaSiaga has answered once for
 that point (the app shows "Data risiko belum tersedia").
 
 Quick try:
-  BASE=https://kotasiaga.arkk.dev/api
+  BASE=https://kotasiaga-int.arkk.dev/api
   TOKEN=$(curl -s -H 'content-type: application/json' \
     -d '{"email":"penguji@kotasiaga.test","password":"<test password>"}' \
     "$BASE/auth/login" | python3 -c 'import json,sys;print(json.load(sys.stdin)["data"]["access_token"])')
@@ -253,7 +253,7 @@ Needs Rust stable (or Docker). From the repo root:
   #      docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
   # 2) the Layanan Integrasi:
   cp .env.integration.example .env.integration     # fill the keys
-  docker compose -f docker-compose.integration.yml \
+  docker compose --env-file .env.integration -f docker-compose.integration.yml \
                  -f docker-compose.integration.build.yml up -d --build
   curl http://localhost:8090/api/health
   # or without Docker:
@@ -287,13 +287,15 @@ the STB or a local stack (which can run its own MOCK_MODE).
   changed, a source went stale or came back).
 
 
-7. DEPLOY ON kotasiaga.arkk.dev (Coolify on volta, off-STB)
------------------------------------------------------------
+7. DEPLOY ON kotasiaga-int.arkk.dev (Coolify on volta, off-STB)
+---------------------------------------------------------------
 CI (.github/workflows/ci.yml) builds ghcr.io/snailsquid/kotasiaga-integration
 (linux/amd64) next to the core images; master pushes it. In Coolify: a Docker
-Compose resource from docker-compose.integration.yml, domain kotasiaga.arkk.dev
--> service integration-service, port 8090, and these environment variables
-(.env.integration; never committed):
+Compose resource from docker-compose.integration.yml, domain kotasiaga-int.arkk.dev
+-> service integration-service, port 8090. Coolify has no .env.integration:
+set these names in the resource's environment variables, and the compose file
+passes them to the container (off Coolify: put them in .env.integration and run
+docker compose --env-file .env.integration ...; never commit it):
 
   KOTASIAGA_BASE_URL   https://2bintang1hati.stei.site/api
   KOTASIAGA_API_KEY    the key in the STB's API_KEYS for this service
@@ -306,7 +308,8 @@ Compose resource from docker-compose.integration.yml, domain kotasiaga.arkk.dev
   MOCK_MODE            false for live (true for the demo)
   optional: MOCK_UPSTREAM_TOURISM, MOCK_UPSTREAM_HEALTH, MOCK_SEED,
             UPSTREAM_TIMEOUT_MS (5000), PARTNER_REFRESH_SECONDS (300),
-            RISK_REFRESH_SECONDS (30), RATE_LIMIT_PER_MINUTE (600), RUST_LOG
+            RISK_REFRESH_SECONDS (30), RATE_LIMIT_PER_MINUTE (600), RUST_LOG,
+            IMAGE_TAG (latest)
 
 The per-IP rate limit takes the client IP from the last X-Forwarded-For hop,
 which is only correct behind Traefik (or another proxy that appends the real

@@ -10,7 +10,7 @@ donation events.
 | | |
 |---|---|
 | Base URL (STB microservice, K02) | `https://2bintang1hati.stei.site/api` |
-| Layanan Integrasi (Tugas 3, off-STB, used by the mobile app) | `https://kotasiaga.arkk.dev/api`, see [README.txt](README.txt) |
+| Layanan Integrasi (Tugas 3, off-STB, used by the mobile app) | `https://kotasiaga-int.arkk.dev/api`, see [README.txt](README.txt) |
 | API docs (Swagger UI) | `https://2bintang1hati.stei.site/api/docs/` (local: `http://localhost:8080/api/docs/`) |
 | Contract (OpenAPI 3.0.3) | [`openapi.yaml`](openapi.yaml), also served at `/api/openapi.yaml`. Standalone render: [`docs/api/KotaSiaga-API.html`](docs/api/KotaSiaga-API.html), [`docs/api/KotaSiaga-API.pdf`](docs/api/KotaSiaga-API.pdf) |
 | Contract status | **FINAL** since v1.0.0 (2026-11-22); now **v1.1.0** (additive, 2026-11-28). Only additive changes |
@@ -50,7 +50,7 @@ Rules for contributors and coding agents: [AGENTS.md](AGENTS.md). The mobile app
 
 **Tugas 3: Layanan Integrasi.** The mobile app does not call the STB directly. It calls the
 off-STB integration service (`services/integration-service`, Coolify on volta,
-`https://kotasiaga.arkk.dev/api`), which combines this API with JelajahLokal
+`https://kotasiaga-int.arkk.dev/api`), which combines this API with JelajahLokal
 (`GET /feed/destinations`) and DonorKita (`GET /donation-events`): destinations and donation events
 with KotaSiaga risk, and safe routes to them by id. It has its own Dockerfile, compose file
 (`docker-compose.integration.yml`) and contract (`services/integration-service/openapi.yaml`), and
@@ -58,7 +58,7 @@ never runs on the STB. Architecture, endpoints, agreements and evidence: [README
 
 ```
   Mobile app --> Layanan Integrasi (off-STB) --+--> KotaSiaga on the STB (this API)
-                 kotasiaga.arkk.dev            +--> JelajahLokal  chitatomigoreng.stei.site
+                 kotasiaga-int.arkk.dev        +--> JelajahLokal  chitatomigoreng.stei.site
                                                +--> DonorKita     donorkita.stei.site
 ```
 
@@ -318,7 +318,7 @@ python3 scripts/validate_responses.py openapi.yaml http://localhost:8080/api \
 
 # Layanan Integrasi (off-STB) on localhost, in front of the stack above:
 cp .env.integration.example .env.integration          # set KOTASIAGA_BASE_URL (STB or a host address the container can reach) and keys
-docker compose -f docker-compose.integration.yml -f docker-compose.integration.build.yml up -d --build
+docker compose --env-file .env.integration -f docker-compose.integration.yml -f docker-compose.integration.build.yml up -d --build
 curl http://localhost:8090/api/health
 
 # Regenerate README.pdf and docs/api/* (needs: pip install markdown playwright; playwright install chromium)
@@ -363,11 +363,18 @@ CI (`.github/workflows/ci.yml`) runs on Gitea Actions on volta. It tests and bui
 and triggers Coolify, which runs `docker-compose.yml` (no `build:` keys: the deploy host only
 pulls). The STB runs the same `docker-compose.yml` with `COMPOSE_PROFILES=tunnel` and
 `TUNNEL_TOKEN`, which starts the `cloudflared` container for `2bintang1hati.stei.site`.
-`kotasiaga.arkk.dev` (volta's Cloudflare tunnel and Coolify's Traefik) is the off-STB **Layanan
-Integrasi**: a separate Coolify resource from `docker-compose.integration.yml`, image
+On volta, Coolify serves this stack at `kotasiaga.arkk.dev`. `kotasiaga-int.arkk.dev` (volta's
+Cloudflare tunnel and Coolify's Traefik) is the off-STB **Layanan Integrasi**: a separate Coolify
+Docker Compose resource from `docker-compose.integration.yml`, image
 `ghcr.io/snailsquid/kotasiaga-integration` (built by the same CI, pushed on master), port 8090.
-Its environment variables are listed in [`.env.integration.example`](.env.integration.example) and
-README.txt section 7. Its per-IP rate limit takes the client IP from the last `X-Forwarded-For` hop,
+Coolify has no `.env.integration`: set these in the resource's environment variables, and the
+compose file passes them to the container: `KOTASIAGA_BASE_URL`, `KOTASIAGA_API_KEY`,
+`TOURISM_BASE_URL`, `TOURISM_API_KEY`, `HEALTH_BASE_URL`, `HEALTH_API_KEY`, `MOCK_MODE`, and
+optionally `API_KEYS`, `ADMIN_API_KEY`, `MOCK_UPSTREAM_TOURISM`, `MOCK_UPSTREAM_HEALTH`,
+`MOCK_SEED`, `UPSTREAM_TIMEOUT_MS`, `PARTNER_REFRESH_SECONDS`, `RISK_REFRESH_SECONDS`,
+`RATE_LIMIT_PER_MINUTE`, `RUST_LOG`, `IMAGE_TAG`. Off Coolify, put them in `.env.integration` and
+pass `--env-file .env.integration` to `docker compose`. Details in
+[`.env.integration.example`](.env.integration.example) and README.txt section 7. Its per-IP rate limit takes the client IP from the last `X-Forwarded-For` hop,
 which is only correct behind Traefik (or another proxy that appends the real client IP). Add an `integration:<key>` entry to the STB's `API_KEYS` and set the same key as
 its `KOTASIAGA_API_KEY`. CI and the Coolify setup are maintained
 separately (DevOps). Before this version reaches master, set `JWT_SECRET` and

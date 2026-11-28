@@ -4,7 +4,7 @@ info:
   version: 1.0.0
   license:
     name: For coursework (TST x PWAM, ITB); test data only
-    url: https://kotasiaga.arkk.dev/api/openapi.yaml
+    url: https://kotasiaga-int.arkk.dev/api/openapi.yaml
   contact:
     name: KotaSiaga (K02, Smart City)
     email: kotasiaga@example.com
@@ -34,7 +34,7 @@ info:
     The KotaSiaga pass-through endpoints keep KotaSiaga's own contract
     (`https://2bintang1hati.stei.site/api/docs`).
 servers:
-  - url: https://kotasiaga.arkk.dev/api
+  - url: https://kotasiaga-int.arkk.dev/api
     description: Layanan Integrasi (off-STB, Coolify on volta)
 tags:
   - name: system
