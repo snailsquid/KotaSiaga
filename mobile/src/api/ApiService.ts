@@ -1,9 +1,4 @@
 // The one place the app talks to backends (AGENTS.md §7 mobile). Base URL comes from env.
-// In HTTP mode that is the off-STB Layanan Integrasi (services/integration-service/openapi.yaml),
-// which serves the combined partner endpoints and passes KotaSiaga calls through, so the app
-// needs one base URL and one user JWT. No X-API-Key ever ships in the app.
-// Resilience per AGENTS.md §6: 5 s timeout, one retry with jitter on timeout, network error or
-// 5xx, never on 4xx, last good response per endpoint, served with meta.stale=true on failure.
 
 import * as S from './sanitize';
 import type {
@@ -41,7 +36,6 @@ import { cellCenter, cellOf } from '../domain/grid';
 import { PLACES, nearestDistrict, nearestStreet, type PlaceEntry } from './mock/gazetteer';
 
 export const TIMEOUT_MS = 5000;
-/** Both partner feeds and the Layanan Integrasi cap `limit` at 200; at most 5 pages (AGENTS.md §5). */
 const PAGE = 200;
 const MAX_PAGES = 5;
 
@@ -92,7 +86,6 @@ export interface Session {
 
 export interface ApiServiceOptions {
   timeoutMs?: number;
-  /** Delay before the one retry; default 300 to 1000 ms (jitter). */
   retryDelayMs?: () => number;
   log?: (line: string) => void;
 }
@@ -100,7 +93,7 @@ export interface ApiServiceOptions {
 export class ApiServiceImpl {
   private cache = new Map<string, CacheEntry>();
   private session: Session | null = null;
-  private refreshing: Promise<boolean> | null = null;
+  private refreshing: Promise<'ok' | 'ended' | 'failed'> | null = null;
   private listeners = new Set<Listener>();
   private sessionListeners = new Set<(s: Session | null) => void>();
   private timeoutMs: number;
@@ -117,14 +110,13 @@ export class ApiServiceImpl {
     this.logLine = opts.log ?? ((l) => console.log(l));
   }
 
-  /** Set or clear the user session (access + refresh token). */
   setSession(s: Session | null) {
+    if (s?.access_token !== this.session?.access_token) this.cache.clear();
     this.session = s;
   }
 
-  /** Backwards-compatible: set only the access token. */
   setToken(t: string | null) {
-    this.session = t ? { ...(this.session ?? {}), access_token: t } : null;
+    this.setSession(t ? { ...(this.session ?? {}), access_token: t } : null);
   }
 
   get token() {
@@ -135,10 +127,6 @@ export class ApiServiceImpl {
     return this.transport instanceof MockTransport;
   }
 
-  /**
-   * The Layanan Integrasi answers every data read only with a user JWT (or a server key, which
-   * the app never has), so in HTTP mode the map needs a signed-in user. The in-app mock is open.
-   */
   get readsNeedSignIn() {
     return !this.isMock;
   }
@@ -148,7 +136,6 @@ export class ApiServiceImpl {
     return () => this.listeners.delete(fn);
   }
 
-  /** Called when tokens change by themselves (refresh) or end (refresh refused). */
   onSession(fn: (s: Session | null) => void) {
     this.sessionListeners.add(fn);
     return () => this.sessionListeners.delete(fn);
@@ -161,8 +148,6 @@ export class ApiServiceImpl {
   }
 
   private log(req: TransportRequest, status: number | string, ms: number) {
-    // One line per call: timestamp, service, path, status, ms (AGENTS.md §6 "bukti"). No query
-    // string and no token in the line.
     this.logLine(`${new Date().toISOString()} ${this.transport.name} ${req.method} ${req.path} ${status} ${ms}ms`);
   }
 
@@ -171,7 +156,6 @@ export class ApiServiceImpl {
     const timer = setTimeout(() => ctrl.abort(), this.timeoutMs);
     const t0 = Date.now();
     try {
-      // Race the abort too, so a transport that ignores the signal still times out.
       const aborted = new Promise<never>((_, rej) => ctrl.signal.addEventListener('abort', () => rej(new NetworkError('aborted'))));
       const res = await Promise.race([this.transport.send({ ...req, signal: ctrl.signal }), aborted]);
       this.log(req, res.status, Date.now() - t0);
@@ -210,22 +194,23 @@ export class ApiServiceImpl {
     }
   }
 
-  /** Sends with the session token; on 401 swaps the refresh token once and tries again. */
   private async send(req: Omit<TransportRequest, 'token'>, auth: boolean) {
     const token = auth ? this.session?.access_token : undefined;
     try {
       return await this.sendOnce({ ...req, token });
     } catch (e) {
-      if (!(e instanceof ApiError) || e.status !== 401 || !token || !(await this.refresh(token))) throw e;
+      if (!(e instanceof ApiError) || e.status !== 401 || !token) throw e;
+      const r = await this.refresh(token);
+      if (r === 'ended') throw e;
+      if (r === 'failed') throw new ApiError('upstream_unavailable', 'Sesi belum bisa diperbarui');
       return this.sendOnce({ ...req, token: this.session?.access_token });
     }
   }
 
-  private refresh(usedToken: string): Promise<boolean> {
-    // Another call already refreshed since this one started.
-    if (this.session && this.session.access_token !== usedToken) return Promise.resolve(true);
+  private refresh(usedToken: string): Promise<'ok' | 'ended' | 'failed'> {
+    if (this.session && this.session.access_token !== usedToken) return Promise.resolve('ok');
     const rt = this.session?.refresh_token;
-    if (!rt) return Promise.resolve(false);
+    if (!rt) return Promise.resolve('ended');
     if (!this.refreshing) {
       this.refreshing = (async () => {
         try {
@@ -233,13 +218,14 @@ export class ApiServiceImpl {
           const t = S.token(res.body?.data);
           this.session = { access_token: t.access_token, refresh_token: t.refresh_token ?? rt };
           this.sessionListeners.forEach((l) => l(this.session));
-          return true;
+          return 'ok';
         } catch (e) {
           if (e instanceof ApiError && (e.status === 401 || e.status === 422)) {
-            this.session = null;
+            this.setSession(null);
             this.sessionListeners.forEach((l) => l(null));
+            return 'ended';
           }
-          return false;
+          return 'failed';
         } finally {
           this.refreshing = null;
         }
@@ -286,13 +272,18 @@ export class ApiServiceImpl {
     }
   }
 
-  /** Pages a Layanan Integrasi list with limit=200 until meta.total (at most 5 pages). */
   private async list<T>(path: string, query: TransportRequest['query'], parse: (d: any) => T): Promise<Result<T[], ListMeta>> {
     const first = await this.get<T[], ListMeta>(path, { ...query, limit: PAGE, offset: 0 }, S.list(parse), { meta: S.listMeta });
     let items = first.data;
     let meta = first.meta;
     for (let page = 1; page < MAX_PAGES && items.length < meta.total; page++) {
-      const next = await this.get<T[], ListMeta>(path, { ...query, limit: PAGE, offset: page * PAGE }, S.list(parse), { meta: S.listMeta });
+      let next: Result<T[], ListMeta>;
+      try {
+        next = await this.get<T[], ListMeta>(path, { ...query, limit: PAGE, offset: page * PAGE }, S.list(parse), { meta: S.listMeta });
+      } catch (e) {
+        if (e instanceof ApiError && RECOVERABLE.includes(e.code)) return { data: items, meta: { ...meta, stale: true } };
+        throw e;
+      }
       if (next.data.length === 0) break;
       items = items.concat(next.data);
       meta = { ...meta, stale: meta.stale || next.meta.stale };
@@ -300,7 +291,6 @@ export class ApiServiceImpl {
     return { data: items, meta };
   }
 
-  // ---------------------------------------------------------------- KotaSiaga reads (pass-through, root openapi.yaml)
   status(p: Point, radius_m = 1000) {
     return this.get<Status>('/status', { lat: p.lat, lon: p.lon, radius_m }, S.status);
   }
@@ -327,20 +317,12 @@ export class ApiServiceImpl {
     return this.get<Change[]>('/changes', { since, limit }, S.list(S.change));
   }
 
-  // ---------------------------------------------------------------- Layanan Integrasi combined endpoints
-  /** GET /monitor-points: JelajahLokal destinations (TitikPantau) with KotaSiaga risk. */
   monitorPoints(q: { bbox?: Bbox; risk_level?: RiskLevel; category?: string } = {}) {
     return this.list<MonitorPoint>('/monitor-points', { bbox: q.bbox ? bboxParam(q.bbox) : undefined, risk_level: q.risk_level, category: q.category }, S.monitorPoint);
   }
-  /** GET /destination-points: DonorKita donation events (TitikTujuan) with KotaSiaga risk. */
   destinationPoints(q: { bbox?: Bbox; risk_level?: RiskLevel } = {}) {
     return this.list<DestinationPoint>('/destination-points', { bbox: q.bbox ? bboxParam(q.bbox) : undefined, risk_level: q.risk_level }, S.destinationPoint);
   }
-  /**
-   * POST /routes/safe. A target with a partner id (`dnr_…` donation event or `tour_…`
-   * destination) is sent as `destination_id`, so the Layanan Integrasi routes to its own copy of
-   * the partner point; anything else is sent as coordinates.
-   */
   safeRoute(origin: Point, target: RouteTarget, alternatives = 3) {
     const o = { lat: origin.lat, lon: origin.lon };
     const body = target.id && /^(dnr|tour)_/.test(target.id)
@@ -349,7 +331,6 @@ export class ApiServiceImpl {
     return this.write<SafeRouteResult>('POST', '/routes/safe', body, S.safeRoute);
   }
 
-  // ---------------------------------------------------------------- user calls (JWT)
   createReport(body: ReportCreate) {
     return this.write<Report>('POST', '/reports', body, S.report);
   }
@@ -369,16 +350,14 @@ export class ApiServiceImpl {
     return this.get<Alert[]>('/alerts', { limit: 100 }, S.list(S.alert));
   }
 
-  // ---------------------------------------------------------------- accounts (public)
   async login(body: LoginRequest): Promise<Token> {
     const t = await this.write<Token>('POST', '/auth/login', body, S.token, false);
-    this.session = { access_token: t.access_token, refresh_token: t.refresh_token };
+    this.setSession({ access_token: t.access_token, refresh_token: t.refresh_token });
     return t;
   }
   register(body: RegisterRequest) {
     return this.write<User>('POST', '/auth/register', body, S.user, false);
   }
-  /** GET /auth/me (answer has no meta, so it skips the read cache). */
   async me(): Promise<User> {
     const res = await this.send({ method: 'GET', path: '/auth/me' }, true);
     try {
@@ -387,13 +366,11 @@ export class ApiServiceImpl {
       throw new ApiError('contract', String((e as Error).message));
     }
   }
-  /** Revokes the refresh token (best effort) and forgets the session. */
   async logout() {
     const rt = this.session?.refresh_token;
-    this.session = null;
+    this.setSession(null);
     if (rt) await this.write('POST', '/auth/logout', { refresh_token: rt }, () => undefined, false).catch(() => undefined);
   }
-  /** Not in any contract: Google id_token in, our JWT out. Only the in-app mock answers it. */
   authSso(id_token: string) {
     return this.write<Token>('POST', '/auth/sso', { id_token }, S.token, false);
   }
@@ -410,15 +387,12 @@ export class ApiServiceImpl {
     await this.write('POST', '/_mock/scenario', { name, lat: at?.lat, lon: at?.lon, upstream }, (d) => d, false);
   }
 
-  // ---------------------------------------------------------------- local, no HTTP (no contract endpoint)
-  /** Street-level place search. No search endpoint exists; uses the local gazetteer. */
   searchPlaces(q: string, from: Point | null): (PlaceEntry & { distance_m: number | null })[] {
     const needle = q.trim().toLowerCase();
     return PLACES.filter((p) => !needle || p.name.toLowerCase().includes(needle) || p.address.toLowerCase().includes(needle))
       .map((p) => ({ ...p, distance_m: from ? distanceM(from, p) : null }))
       .sort((a, b) => (a.distance_m ?? 0) - (b.distance_m ?? 0));
   }
-  /** Where a risk cell is: the Rust grid (domain/grid.ts), since CellRisk has no geometry. */
   cellCenter(cellId: string): Point | null {
     return cellCenter(cellId);
   }

@@ -1,7 +1,3 @@
-// ApiService resilience (AGENTS.md §6) against a scripted transport: 5 s timeout, one retry on
-// timeout / network / 5xx, no retry on 4xx, last good answer served stale, partner-down handling,
-// destination_id routing, paging, refresh on 401.
-
 import { ApiError, ApiServiceImpl, TIMEOUT_MS } from '../ApiService';
 import { NetworkError, type Transport, type TransportRequest, type TransportResponse } from '../transport';
 
@@ -38,7 +34,6 @@ function make(handlers: Handler[], opts: { timeoutMs?: number; fallback?: Handle
   return { api, t, lines };
 }
 
-
 beforeAll(() => {
   jest.spyOn(console, 'log').mockImplementation(() => undefined);
 });
@@ -58,11 +53,11 @@ describe('timeout and retry', () => {
       await jest.advanceTimersByTimeAsync(4999);
       expect(settled).toBe('pending');
       expect(t.calls).toHaveLength(1);
-      await jest.advanceTimersByTimeAsync(1); // first attempt times out at 5000 ms
-      await jest.advanceTimersByTimeAsync(1); // retry (0 ms jitter in this test) starts
+      await jest.advanceTimersByTimeAsync(1);
+      await jest.advanceTimersByTimeAsync(1);
       expect(t.calls).toHaveLength(2);
       await jest.advanceTimersByTimeAsync(4990);
-      expect(settled).toBe('pending'); // the retry has its own 5 s
+      expect(settled).toBe('pending');
       await jest.advanceTimersByTimeAsync(20);
       await p;
       expect(settled).toBeInstanceOf(ApiError);
@@ -183,6 +178,14 @@ describe('partner points (Layanan Integrasi)', () => {
     expect(t.calls).toHaveLength(5);
   });
 
+  it('a later page failing keeps the first page, marked stale', async () => {
+    const page1 = Array.from({ length: 200 }, (_, i) => ({ ...tour, id: `tour_${i}` }));
+    const { api } = make([ok(page1, { total: 300 }), fail(503, 'upstream_unavailable'), fail(503, 'upstream_unavailable')]);
+    const r = await api.monitorPoints();
+    expect(r.data).toHaveLength(200);
+    expect(r.meta.stale).toBe(true);
+  });
+
   it('partner down with no copy yet: throws upstream_unavailable so the layer is disabled', async () => {
     const { api } = make([fail(503, 'upstream_unavailable'), fail(503, 'upstream_unavailable')]);
     await expect(api.destinationPoints()).rejects.toMatchObject({ code: 'upstream_unavailable' });
@@ -263,6 +266,39 @@ describe('auth', () => {
     await expect(api.weather(P)).rejects.toMatchObject({ status: 401 });
     expect(api.token).toBeNull();
     expect(seen).toEqual([null]);
+  });
+
+  it('a refresh lost to the network keeps the session and does not surface a 401', async () => {
+    const { api, t } = make([fail(401, 'invalid_token'), netDown]);
+    api.setSession({ access_token: 'a1', refresh_token: 'r1' });
+    const seen: unknown[] = [];
+    api.onSession((s) => seen.push(s));
+    const err = await api.weather(P).catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.status).not.toBe(401);
+    expect(err.code).toBe('upstream_unavailable');
+    expect(api.token).toBe('a1');
+    expect(seen).toEqual([]);
+    expect(t.calls.map((c) => c.path)).toEqual(['/weather', '/auth/refresh']);
+  });
+
+  it('a refresh lost to the network still serves the cached read as stale', async () => {
+    const { api } = make([ok(weather), fail(401, 'invalid_token'), fail(503, 'upstream_unavailable'), fail(503, 'upstream_unavailable')]);
+    api.setSession({ access_token: 'a1', refresh_token: 'r1' });
+    await api.weather(P);
+    const r = await api.weather(P);
+    expect(r.meta.stale).toBe(true);
+    expect(api.token).toBe('a1');
+  });
+
+  it('signing out or switching accounts drops cached per-user reads', async () => {
+    const sub = { id: 's1', name: 'Rumah A', lat: -6.9, lon: 107.6, radius_m: 1000, created_at: '2026-11-28T10:00:00Z' };
+    const { api } = make([ok(token(1)), ok([sub]), () => ({ status: 204, body: null }), fail(503, 'upstream_unavailable'), fail(503, 'upstream_unavailable')]);
+    await api.login({ email: 'a@example.com', password: 'x' });
+    await api.subscriptions();
+    await api.logout();
+    api.setSession({ access_token: 'b1' });
+    await expect(api.subscriptions()).rejects.toMatchObject({ code: 'upstream_unavailable' });
   });
 
   it('wrong password is invalid_credentials', async () => {

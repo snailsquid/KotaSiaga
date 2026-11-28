@@ -1,8 +1,3 @@
-// Local place data for Bandung. Test data only, approximate coordinates.
-// No contract endpoint exists for street-level place search or reverse geocoding (see README
-// "Contract gaps"), so both modes use this file through ApiService. Tourism destinations and
-// donation events are NOT here: they come from /monitor-points and /destination-points.
-
 import type { Point } from '../types';
 import { distToSegmentM, distanceM } from '../../domain/geo';
 

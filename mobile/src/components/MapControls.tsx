@@ -82,7 +82,6 @@ export function LayersMenu({ sheetTop, onClose }: { sheetTop: SharedValue<number
       <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Tutup lapisan peta" />
       <Animated.View style={[styles.layers, style]} accessibilityViewIsModal>
         {LAYER_ROWS.map((row) => {
-          // A partner feed with no data at all disables its layer (AGENTS.md §6).
           const unavailable = row.unavailable || (row.key === 'tourism' && s.points.monitorError) || (row.key === 'donor' && s.points.destinationError);
           return (
           <Checkbox.Item

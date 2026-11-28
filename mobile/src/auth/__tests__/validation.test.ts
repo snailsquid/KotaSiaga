@@ -1,6 +1,6 @@
 import { authErrorMessage, isValid, validateAuthForm } from '../validation';
 
-const PW = 'p'.repeat(10); // built at runtime: no password literal in git
+const PW = 'p'.repeat(10);
 const good = { email: 'warga.uji@example.com', password: PW, displayName: 'Warga Uji' };
 
 describe('sign-in form', () => {

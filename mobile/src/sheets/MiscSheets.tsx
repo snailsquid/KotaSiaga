@@ -26,7 +26,6 @@ export function SignInSheet() {
   const e = s.nav.current as Extract<SheetEntry, { view: 'signin' }>;
   const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState<AuthMode>('login');
-  // Mock mode prefills the in-app demo account, which takes any password (test data only).
   const [form, setForm] = useState<AuthForm>({ email: ApiService.isMock ? TEST_EMAIL : '', password: '', displayName: '' });
   const [errors, setErrors] = useState<AuthFormErrors>({});
   const [failure, setFailure] = useState<string | null>(null);

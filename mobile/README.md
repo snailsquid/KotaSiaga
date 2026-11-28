@@ -85,7 +85,7 @@ Jest suites (`src/**/__tests__`):
 | `api/mockBackend.test.ts` | The in-app mock speaks the Layanan Integrasi contract: points, `destination_id` routing, partner down / recover, register / login / logout, `meta.seq` advances |
 | `domain/grid.test.ts` | The app's cell grid equals the Rust one (cell ids read from a local core-service) |
 | `auth/validation.test.ts` | Sign-in and register form rules (openapi `RegisterRequest`), error messages |
-| `api/http.smoke.test.ts` | Skipped by default. Real `HttpTransport` against a running Layanan Integrasi: `KS_SMOKE_URL=http://localhost:8090/api KS_SMOKE_PASSWORD=<test password> npx jest http.smoke` |
+| `api/http.smoke.test.ts` | Skipped by default (CI does not run it). Real `HttpTransport` against a running Layanan Integrasi, for example `KS_SMOKE_URL=https://kotasiaga-int.arkk.dev/api KS_SMOKE_EMAIL=<test account> KS_SMOKE_PASSWORD=<its password> npx jest http.smoke`. It registers the account if it does not exist and prints the call log |
 
 CI: the `mobile` job in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) (Gitea Actions on
 volta) runs `npm ci`, `npm run typecheck` and `npm test -- --ci`.
@@ -190,11 +190,12 @@ decision and, if it touches a contract, the change protocol in AGENTS.md §10.
    without an account). Option: public, rate-limited reads for `/status`, `/risk`, `/reports`,
    `/disasters`, `/changes`, `/monitor-points`, `/destination-points` (additive).
 2. **Partner point risk needs `KOTASIAGA_API_KEY`** on the Layanan Integrasi. Without it the
-   points come back with `risk_level: null` and `meta.stale: true` (seen on a local run); the
-   app then shows "Data risiko belum tersedia" for the point.
-3. **Base URL.** The app uses `https://kotasiaga-int.arkk.dev/api` (as decided for Phase 2), but
-   AGENTS.md §1 and the integration `openapi.yaml` `servers` still name `kotasiaga.arkk.dev`,
-   which currently serves the core stack. One of them must be updated.
+   points come back with `risk_level: null` and `meta.stale: true` (seen on a local run without
+   the key); the app then shows "Data risiko belum tersedia" for the point. The deployed service
+   has it (risk filled in on 2026-11-29).
+3. **Base URL.** The app uses `https://kotasiaga-int.arkk.dev/api`, which is live, but AGENTS.md
+   §1 and the integration `openapi.yaml` `servers` still name `kotasiaga.arkk.dev`, which
+   serves the core stack. One of them must be updated.
 4. **Risk cells have no geometry.** Solved by mirroring the Rust grid (above); an additive
    `lat`/`lon` on `CellRisk` would remove the copy.
 5. **`POST /auth/sso`** (Google `id_token` → our JWT) exists in no contract (decided 2026-11-22).

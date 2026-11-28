@@ -1,7 +1,3 @@
-// Sign-in and register form checks, matching root openapi.yaml RegisterRequest / LoginRequest
-// (email format, password min 8, display_name 1 to 60). The server checks again; these only
-// save a round trip and give a clear message.
-
 export type AuthMode = 'login' | 'register';
 
 export interface AuthForm {
@@ -31,7 +27,6 @@ export function validateAuthForm(mode: AuthMode, f: AuthForm): AuthFormErrors {
 
 export const isValid = (e: AuthFormErrors) => Object.keys(e).length === 0;
 
-/** Message for a failed login/register call (ApiError code), shown under the form. */
 export function authErrorMessage(code: string | undefined): string {
   switch (code) {
     case 'invalid_credentials':

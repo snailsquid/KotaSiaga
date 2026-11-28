@@ -31,7 +31,6 @@ function qs(query?: TransportRequest['query']): string {
   return parts.length ? `?${parts.join('&')}` : '';
 }
 
-/** Real HTTP to the Layanan Integrasi (EXPO_PUBLIC_API_MODE=http). */
 export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal }) => Promise<{
   status: number;
   text(): Promise<string>;
@@ -77,9 +76,16 @@ export class MockTransport implements Transport {
   readonly name = 'kotasiaga-mock';
   /** Demo switch: pretend the phone is offline. */
   offline = false;
-  constructor(readonly backend: MockBackend) {}
+  constructor(
+    readonly backend: MockBackend,
+    private autoStart = false,
+  ) {}
 
   async send(req: TransportRequest): Promise<TransportResponse> {
+    if (this.autoStart) {
+      this.autoStart = false;
+      this.backend.start();
+    }
     await new Promise((r) => setTimeout(r, 80 + Math.random() * 180));
     if (req.signal?.aborted) throw new NetworkError('aborted');
     if (this.offline) throw new NetworkError('offline');
@@ -92,7 +98,6 @@ export class MockTransport implements Transport {
   }
 }
 
-/** HTTP mode with a base URL that is not allowed (http:// in a release build): every call fails. */
 export class BlockedTransport implements Transport {
   readonly name = 'kotasiaga-int-blocked';
   async send(): Promise<TransportResponse> {
@@ -108,7 +113,5 @@ export function makeTransport(): Transport {
     }
     return new HttpTransport(config.apiBaseUrl);
   }
-  const backend = new MockBackend(config.mockSeed);
-  backend.start();
-  return new MockTransport(backend);
+  return new MockTransport(new MockBackend(config.mockSeed), true);
 }

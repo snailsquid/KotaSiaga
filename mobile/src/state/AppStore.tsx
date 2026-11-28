@@ -37,22 +37,18 @@ interface Data {
   riskChangedAt: Map<string, string>;
   meta: Meta | null;
   loaded: boolean;
-  /** HTTP mode without a session: the Layanan Integrasi refuses reads, so the map asks to sign in. */
   needsSignIn: boolean;
 }
 
-/** Partner points from the Layanan Integrasi (JelajahLokal TitikPantau, DonorKita TitikTujuan). */
 export interface PointsState {
   monitor: MonitorPoint[];
   destination: DestinationPoint[];
   monitorMeta: ListMeta | null;
   destinationMeta: ListMeta | null;
-  /** True when the last load failed and there is nothing to show (feature disabled, AGENTS.md §6). */
   monitorError: boolean;
   destinationError: boolean;
 }
 
-/** Load partner points every this many polls (feeds change every 30 s to 5 min). */
 const POINTS_EVERY_POLLS = 6;
 
 export interface RouteState {
@@ -203,8 +199,6 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   const meRef = useRef(me);
   meRef.current = me;
 
-  // `trackSeq` = false for Layanan Integrasi lists: their meta.seq is that service's own counter,
-  // not KotaSiaga's change-feed seq, so it must never move the /changes?since cursor.
   const applyMeta = useCallback((key: string, m: Meta, trackSeq = true) => {
     staleRef.current[key] = m.stale;
     if (trackSeq && m.seq > seqRef.current) seqRef.current = m.seq;
@@ -223,7 +217,6 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
 
   const authRef = useRef(auth);
   authRef.current = auth;
-  /** A read answered 401 (session over and refresh refused): drop the session, ask to sign in. */
   const onReadError = useCallback((e: unknown) => {
     if (e instanceof ApiError && e.status === 401 && ApiService.readsNeedSignIn) {
       authRef.current.sessionEnded();
@@ -231,8 +224,11 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const pointsReq = useRef(0);
   const loadPoints = useCallback(async () => {
+    const req = ++pointsReq.current;
     const [m, d] = await Promise.allSettled([ApiService.monitorPoints(), ApiService.destinationPoints()]);
+    if (req !== pointsReq.current) return;
     if (m.status === 'fulfilled') applyMeta('monitor', m.value.meta, false);
     else onReadError(m.reason);
     if (d.status === 'fulfilled') applyMeta('destination', d.value.meta, false);
@@ -253,7 +249,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       applyMeta('reports', r.meta);
       setData((d) => ({ ...d, reports: r.data }));
     } catch (e) {
-      onReadError(e); // keep current data
+      onReadError(e);
     }
   }, [applyMeta, onReadError]);
 
@@ -274,7 +270,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       applyMeta('disasters', r.meta);
       setData((d) => ({ ...d, disasters: r.data }));
     } catch (e) {
-      onReadError(e); // keep
+      onReadError(e);
     }
   }, [applyMeta, onReadError]);
 
@@ -291,7 +287,6 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
 
   const signedInRef = useRef(auth.signedIn);
   signedInRef.current = auth.signedIn;
-  /** Reads are possible: mock mode, or HTTP mode with a session. */
   const canRead = useCallback(() => !ApiService.readsNeedSignIn || signedInRef.current, []);
 
   const refreshAll = useCallback(async () => {
@@ -389,7 +384,6 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     }
   }, [applyMeta, canRead, loadDisasters, loadPoints, loadReports, loadRisk, loadStatus, onReadError, refreshAccountData, refreshAll, showToast]);
 
-  // First load, and again whenever the session starts or ends (HTTP reads need a JWT).
   useEffect(() => {
     refreshAll();
   }, [refreshAll, auth.signedIn]);
@@ -447,7 +441,6 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     routeKeyRef.current = key;
     setRoutes((r) => ({ key, result: r.key === key ? r.result : null, loading: true, error: null }));
     try {
-      // A donation event or destination goes as destination_id (the Layanan Integrasi resolves it).
       const result = await ApiService.safeRoute(origin, { id: dest.id, lat: dest.lat, lon: dest.lon }, 3);
       if (routeKeyRef.current === key) setRoutes({ key, result, loading: false, error: null });
     } catch (e) {
@@ -570,7 +563,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
           dispatch({ type: 'go', to: { view: 'subscriptions' } });
           break;
         case 'browse':
-          break; // the data reload runs on the session change
+          break;
       }
     },
     [handleActionError, showToast],

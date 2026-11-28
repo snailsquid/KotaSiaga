@@ -110,7 +110,6 @@ export function SearchSheet({ query }: { query: string }) {
 
   const places = ApiService.searchPlaces(q, from);
   const near = <T extends { lat: number; lon: number }>(xs: T[]) => [...xs].sort((a, b) => distanceM(from, a) - distanceM(from, b));
-  // Partner points from the Layanan Integrasi (/monitor-points, /destination-points).
   const tours: Hit[] = near(s.points.monitor.filter((p) => p.name.toLowerCase().includes(q) || tourismCategory(p.category).toLowerCase().includes(q))).map((p) => ({
     ref: { id: p.id, kind: 'tourism', name: p.name, lat: p.lat, lon: p.lon },
     icon: KIND_ICON.tourism,

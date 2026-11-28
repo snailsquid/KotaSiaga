@@ -1,6 +1,3 @@
-// The in-app mock answers in the Layanan Integrasi contract, so MOCK and HTTP mode run the same
-// app code. Runs the real ApiService over MockTransport.
-
 import { ApiServiceImpl } from '../ApiService';
 import { BOUNDS, MockBackend } from '../mock/MockBackend';
 import { inBbox } from '../../domain/geo';
@@ -28,8 +25,6 @@ it('serves /monitor-points: 11 of 12 JelajahLokal destinations, tour_ ids, enum 
   for (const p of r.data) {
     expect(p.id).toMatch(/^tour_\d+$/);
     expect(['nature', 'culture_history', 'local_culinary', 'tourism_village', 'craft']).toContain(p.category);
-    // The mock computes risk only inside its own area (AGENTS.md §7 bounds); outside it the
-    // contract's "no risk yet" null applies, as with a Layanan Integrasi that has no answer.
     if (inBbox(p, BOUNDS)) {
       expect(['safe', 'caution', 'danger']).toContain(p.risk_level);
       expect(p.cell_id).toMatch(/^c_\d+_\d+$/);
@@ -65,7 +60,7 @@ it('partner down scenario: last copy stale; recover clears it', async () => {
 });
 
 it('register, login, refresh, logout with the test account flow', async () => {
-  const pw = 'q'.repeat(12); // built at runtime: no password literal in git
+  const pw = 'q'.repeat(12);
   await expect(api.login({ email: 'warga.uji@example.com', password: '' })).rejects.toMatchObject({ code: 'invalid_credentials' });
   expect((await api.login({ email: 'warga.uji@example.com', password: 'z' })).user?.display_name).toBe('Warga Uji');
   await api.register({ email: 'baru@example.com', password: pw, display_name: 'Warga Baru' });

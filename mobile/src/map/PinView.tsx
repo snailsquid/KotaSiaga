@@ -102,7 +102,6 @@ export function ClusterBubble({ lat, lon, count, onPress }: { lat: number; lon: 
   );
 }
 
-/** Partner point. Waspada/Bahaya get a risk-colored ring (the label always says the level). */
 export function PointMarker(props: { lat: number; lon: number; icon: string; label: string; risk?: RiskLevel | null; onPress: () => void }) {
   const [track, setTrack] = useState(true);
   useEffect(() => {

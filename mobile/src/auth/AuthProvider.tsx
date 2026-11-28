@@ -1,9 +1,3 @@
-// Accounts. The contract (root openapi.yaml, passed through by the Layanan Integrasi) has
-// email + password: POST /auth/register, /auth/login (access + refresh token), /auth/refresh,
-// /auth/logout. That is the sign-in used in HTTP mode. Google SSO via expo-auth-session
-// (decided 2026-11-22) needs POST /auth/sso, which no backend has yet, so the Google button is
-// only offered in mock mode (simulated, or real Google when client IDs are set).
-
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import * as WebBrowser from 'expo-web-browser';
 import * as SecureStore from 'expo-secure-store';
@@ -23,13 +17,9 @@ export interface AppUser {
 interface AuthValue {
   user: AppUser | null;
   signedIn: boolean;
-  /** Google (mock mode only). Resolves true when signed in, false when cancelled or failed. */
   signIn: () => Promise<boolean>;
-  /** Email + password. Resolves null when signed in, else a message for the form. */
   signInWithPassword: (email: string, password: string) => Promise<string | null>;
-  /** Create the account, then sign in. Resolves null when signed in, else a message. */
   register: (email: string, password: string, displayName: string) => Promise<string | null>;
-  /** Google sign-in is usable (in-app mock only: no backend has POST /auth/sso). */
   googleAvailable: boolean;
   signOut: () => Promise<void>;
   /** Call when the backend says the session is no longer valid (401). */
@@ -99,7 +89,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       .catch(() => undefined);
   }, [persist]);
 
-  // Refreshed tokens are saved; a refused refresh ends the session.
   useEffect(
     () =>
       ApiService.onSession((session) => {

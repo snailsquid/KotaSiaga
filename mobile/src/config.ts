@@ -13,13 +13,8 @@ function int(v: string | undefined, dflt: number, min: number, max: number): num
   return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : dflt;
 }
 
-/** Off-STB Layanan Integrasi (services/integration-service), the app's only backend in HTTP mode. */
 export const DEFAULT_API_BASE_URL = 'https://kotasiaga-int.arkk.dev/api';
 
-/**
- * Release builds talk HTTPS only (AGENTS.md §7). A dev build may use http:// for a local
- * Layanan Integrasi (e.g. http://10.0.2.2:8090/api from the Android emulator).
- */
 export function checkBaseUrl(url: string, dev: boolean): string | null {
   const u = url.trim().replace(/\/+$/, '');
   if (/^https:\/\/[^/\s]+/.test(u)) return u;
@@ -30,9 +25,7 @@ export function checkBaseUrl(url: string, dev: boolean): string | null {
 const isDev = typeof __DEV__ !== 'undefined' && __DEV__;
 
 export const config = {
-  /** `mock` = in-app mock backend (default for `expo start`). `http` = Layanan Integrasi at apiBaseUrl (APK profiles). */
   apiMode: (env.EXPO_PUBLIC_API_MODE === 'http' ? 'http' : 'mock') as 'mock' | 'http',
-  /** Layanan Integrasi base URL including `/api`. Null when it is not allowed (http:// in a release build). */
   apiBaseUrl: checkBaseUrl(env.EXPO_PUBLIC_API_BASE_URL || DEFAULT_API_BASE_URL, isDev),
   /** Polling interval on the map screen (AGENTS.md §7: 5 to 10 s). */
   pollSeconds: int(env.EXPO_PUBLIC_POLL_SECONDS, 5, 5, 10),

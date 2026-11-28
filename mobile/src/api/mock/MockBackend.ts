@@ -52,7 +52,6 @@ export const BOUNDS = { minLat: -6.98, maxLat: -6.84, minLon: 107.54, maxLon: 10
 /** Where the demo user stands when device location is not used (near Jl. Pasteur / Cihampelas). */
 export const MOCK_ME: Point = { lat: -6.893, lon: 107.604 };
 
-// Same grid as the Rust core (domain/grid.ts mirrors risk/grid.rs), restricted to the mock area.
 const MOCK_CELLS = cellsIn(BOUNDS);
 
 export function cellOf(p: Point): { i: number; j: number; id: string } {
@@ -113,15 +112,10 @@ export class MockBackend {
   private alerts = new Map<string, Alert[]>();
   private users = new Map<string, number>(); // user id -> reputation
   private tokens = new Map<string, string>(); // token -> user id
-  private refreshTokens = new Map<string, string>(); // refresh token -> user id (single use)
-  /**
-   * Accounts: email -> { id, password, display_name }. The seeded demo account has no stored
-   * password and accepts any non-empty one (in-app mock only, so no credential lives in git).
-   */
+  private refreshTokens = new Map<string, string>();
   private accounts = new Map<string, { id: string; password: string | null; display_name: string }>([
     ['warga.uji@example.com', { id: 'user_app', password: null, display_name: 'Warga Uji' }],
   ]);
-  /** Simulated partner outage (upstream_down with upstream tourism/health). */
   private partnerDownUntil: Record<'tourism' | 'health', number> = { tourism: 0, health: 0 };
   private lastPoints: { tourism: unknown[] | null; health: unknown[] | null } = { tourism: null, health: null };
   private storm = { lat: -6.8935, lon: 107.599, base: 55, until: 0 };
@@ -681,7 +675,6 @@ export class MockBackend {
     this.recomputeRisk();
   }
 
-  /** Layanan Integrasi adds the KotaSiaga risk of the point's cell. */
   private withRisk<T extends { lat: number; lon: number }>(x: T) {
     const id = cellOf(x).id;
     const c = this.cells.get(id);
@@ -838,7 +831,6 @@ export class MockBackend {
       return ok(this.changes.filter((c) => c.seq > since).slice(0, limit));
     }
 
-    // Accounts (root openapi.yaml /auth/*). Test data only.
     const issue = (uid: string) => {
       const access = `mock.${this.id('jwt')}`;
       const refresh = `mock.${this.id('rt')}`;
@@ -891,7 +883,6 @@ export class MockBackend {
       const acct = [...this.accounts.entries()].find(([, a]) => a.id === user);
       return { status: 200, body: { data: { id: user, email: acct?.[0] ?? `${user}@example.com`, display_name: acct?.[1].display_name ?? 'Warga' } } };
     }
-    // Not in any contract: Google id_token -> our JWT. Kept for the simulated Google button.
     if (method === 'POST' && path === '/auth/sso') {
       const t = req.body?.id_token;
       if (typeof t !== 'string' || !t) return err(422, 'validation_error', 'id_token wajib');

@@ -83,7 +83,7 @@ export function report(r: any): Report {
     lat: r.lat,
     lon: r.lon,
     // Free text from other users: shown as plain text only, never interpreted.
-    description: isStr(r.description) ? r.description.slice(0, 500) : undefined,
+    description: text(r.description, 500) ?? undefined,
     severity: Math.min(3, Math.max(1, Math.round(r.severity))),
     confirm_count: isNum(r.confirm_count) ? r.confirm_count : 0,
     dispute_count: isNum(r.dispute_count) ? r.dispute_count : 0,
@@ -109,7 +109,6 @@ function route(r: any): Route {
 export function safeRoute(s: any): SafeRouteResult {
   need(s && isStr(s.recommended_id) && Array.isArray(s.routes), 'SafeRouteResult');
   const out: SafeRouteResult = { recommended_id: s.recommended_id, routes: s.routes.map(route) };
-  // Layanan Integrasi adds the resolved partner point for a destination_id request.
   const d = s.destination;
   if (d && isStr(d.id) && isStr(d.name) && isNum(d.lat) && isNum(d.lon)) out.destination = { id: d.id, name: text(d.name, 120) ?? '', lat: d.lat, lon: d.lon };
   else if (s.destination === null) out.destination = null;
@@ -118,22 +117,22 @@ export function safeRoute(s: any): SafeRouteResult {
 
 export function change(c: any): Change {
   need(c && isNum(c.seq) && isStr(c.at) && isStr(c.type) && isStr(c.entity_id), 'Change');
-  return { seq: c.seq, at: c.at, type: c.type, entity_id: c.entity_id, summary: isStr(c.summary) ? c.summary : '' };
+  return { seq: c.seq, at: c.at, type: c.type, entity_id: c.entity_id, summary: text(c.summary, 200) ?? '' };
 }
 
 export function subscription(s: any): Subscription {
   need(s && isStr(s.id) && isStr(s.name) && isNum(s.lat) && isNum(s.lon) && isNum(s.radius_m) && isStr(s.created_at), 'Subscription');
-  return { id: s.id, name: s.name, lat: s.lat, lon: s.lon, radius_m: s.radius_m, created_at: s.created_at };
+  return { id: s.id, name: text(s.name, 60) ?? 'Area pantauan', lat: s.lat, lon: s.lon, radius_m: s.radius_m, created_at: s.created_at };
 }
 
 export function alert(a: any): Alert {
   need(a && isStr(a.id) && isStr(a.subscription_id) && isStr(a.cell_id) && oneOf(a.risk_level, RISK) && isStr(a.at) && isStr(a.message), 'Alert');
-  return { id: a.id, subscription_id: a.subscription_id, cell_id: a.cell_id, risk_level: a.risk_level, at: a.at, message: a.message };
+  return { id: a.id, subscription_id: a.subscription_id, cell_id: a.cell_id, risk_level: a.risk_level, at: a.at, message: text(a.message, 300) ?? '' };
 }
 
 export function user(u: any): User {
   need(u && isStr(u.id) && isStr(u.email) && isStr(u.display_name), 'User');
-  return { id: u.id, email: u.email, display_name: text(u.display_name, 60) ?? '' };
+  return { id: u.id, email: u.email.slice(0, 254), display_name: text(u.display_name, 60) ?? '' };
 }
 
 export function token(t: any): Token {
@@ -145,13 +144,9 @@ export function token(t: any): Token {
   return out;
 }
 
-// ---------------------------------------------------------------- Layanan Integrasi (integration-service/openapi.yaml)
-
-// Bidi overrides, zero-width and control characters: partner text is shown as plain text only.
 // eslint-disable-next-line no-control-regex
 const UNSAFE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g;
 
-/** Untrusted partner text: strip control/invisible characters, trim, cap. Null when empty. */
 export function text(v: unknown, max: number): string | null {
   if (!isStr(v)) return null;
   const t = v.replace(UNSAFE, '').replace(/\s+/g, ' ').trim().slice(0, max);

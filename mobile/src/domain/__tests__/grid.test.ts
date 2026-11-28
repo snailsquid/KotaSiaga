@@ -1,7 +1,3 @@
-// The app draws risk cells from `cell_id` alone, so its grid must equal the Rust one
-// (services/core-service/src/risk/grid.rs). Expected values below were read from the Rust
-// service (`GET /risk?lat&lon` on a local core-service), see README "Grid".
-
 import { GRID_COLS, GRID_ROWS, cellCenter, cellOf, cellsIn } from '../grid';
 import { BOUNDS } from '../../api/mock/MockBackend';
 

@@ -1,19 +1,12 @@
-/// <reference types="node" />
 /**
  * @jest-environment node
  */
-
-// Optional smoke test of HTTP mode against a running Layanan Integrasi, with the app's real
-// ApiService + HttpTransport. Skipped unless KS_SMOKE_URL is set, e.g.
-//   KS_SMOKE_URL=http://localhost:8090/api KS_SMOKE_EMAIL=... KS_SMOKE_PASSWORD=... npx jest http.smoke
-// Uses test accounts only (AGENTS.md rule 8). Registers the account first if it does not exist.
-
+/// <reference types="node" />
 import { ApiError, ApiServiceImpl } from '../ApiService';
 import { HttpTransport, type FetchLike } from '../transport';
 import * as http from 'node:http';
 import * as https from 'node:https';
 
-// The Expo jest preset replaces global fetch with a stub, so this test brings a tiny Node one.
 const nodeFetch: FetchLike = (url, init) =>
   new Promise((resolve, reject) => {
     const lib = url.startsWith('https:') ? https : http;
@@ -42,7 +35,6 @@ run('HTTP mode against a live Layanan Integrasi', () => {
   jest.setTimeout(60000);
 
   afterAll(() => {
-    // The call log is the "bukti" (AGENTS.md §6).
     process.stdout.write(lines.join('\n') + '\n');
   });
 

@@ -69,7 +69,6 @@ export function HomeSheet() {
     .slice(0, 3);
 
   if (s.data.needsSignIn) {
-    // HTTP mode: the Layanan Integrasi answers reads only for a signed-in user.
     return (
       <View style={{ gap: 8 }}>
         <Muted variant="labelMedium">{area}</Muted>

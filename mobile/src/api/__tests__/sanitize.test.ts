@@ -1,6 +1,3 @@
-// Contract sanitization (AGENTS.md §6: untrusted upstream data, unknown fields dropped).
-// Shapes from services/integration-service/openapi.yaml.
-
 import * as S from '../sanitize';
 
 const tour = {

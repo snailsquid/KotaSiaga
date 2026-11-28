@@ -1,9 +1,3 @@
-// In-app mock of what the Layanan Integrasi serves from the partner feeds (AGENTS.md §7
-// "Consumed feeds"). Same places as services/partner-contracts mock_feed / mock_events, already
-// mapped to the Layanan Integrasi contract (services/integration-service/openapi.yaml):
-// MonitorPoint (`tour_<id>`) and DestinationPoint (`dnr_<id>`, slots_free -> slots_available).
-// Test data only.
-
 type Dest = [name: string, category: string, lat: number, lon: number];
 
 export const MOCK_DESTINATIONS: Dest[] = [
@@ -35,7 +29,6 @@ export const MOCK_SITES: Site[] = [
 const GROUPS = ['o_positive', 'o_negative', 'a_negative', 'b_negative', 'ab_negative'];
 const iso = (ms: number) => new Date(Math.floor(ms / 1000) * 1000).toISOString().replace('.000Z', 'Z');
 
-/** One destination is unpublished per 30 s window, as JelajahLokal's feed does. */
 export function mockMonitorPoints(now: number) {
   const window = Math.floor(now / 30000);
   const hidden = window % MOCK_DESTINATIONS.length;
@@ -54,7 +47,6 @@ export function mockMonitorPoints(now: number) {
     }));
 }
 
-/** Donation events whose free slots fall and refill every 10 minutes. */
 export function mockDestinationPoints(now: number) {
   const minute = Math.floor(now / 60000);
   const base = new Date(now);

@@ -19,8 +19,6 @@ export function PlaceSheet() {
   const from = s.me ?? s.focus;
   const dist = formatDistance(distanceM(from, p));
 
-  // Live partner data for this point (risk, free slots) from the latest /monitor-points or
-  // /destination-points answer; the nav entry keeps only id, name and position.
   const live = s.pointById(p.id);
   const tour = live && 'category' in live ? live : null;
   const event = live && 'kind' in live ? live : null;
