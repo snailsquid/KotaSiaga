@@ -4,6 +4,7 @@
 # It calls KotaSiaga on the STB (KOTASIAGA_BASE_URL), JelajahLokal and DonorKita.
 #
 #   cp .env.integration.example .env.integration   # fill in the keys (never commit it)
+# Locally --env-file .env.integration is required; on Coolify its environment variables fill ${VAR}.
 #   docker compose --env-file .env.integration -f docker-compose.integration.yml up -d
 # Local build instead of pulling from GHCR:
 #   docker compose --env-file .env.integration -f docker-compose.integration.yml -f docker-compose.integration.build.yml up --build
@@ -14,9 +15,6 @@ services:
     image: ${IMAGE_REGISTRY:-ghcr.io/snailsquid}/kotasiaga-integration:${IMAGE_TAG:-latest}
     pull_policy: always
     restart: unless-stopped
-    env_file:
-      - path: .env.integration
-        required: false
     environment:
       PORT: "8090"
       RUST_LOG: ${RUST_LOG:-info}
