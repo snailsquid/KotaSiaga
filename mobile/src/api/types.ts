@@ -26,6 +26,9 @@ export interface Envelope<T> {
 
 export type ErrorCode =
   | 'invalid_api_key'
+  | 'invalid_token'
+  | 'invalid_credentials'
+  | 'conflict'
   | 'forbidden'
   | 'not_found'
   | 'validation_error'
@@ -106,11 +109,14 @@ export interface ReportCreate {
   severity?: number;
 }
 
-export interface SafeRouteRequest {
-  origin: Point;
-  destination: Point;
-  alternatives?: number;
-}
+/**
+ * Layanan Integrasi POST /routes/safe: `destination` (coordinates) or `destination_id`
+ * (`dnr_…` from /destination-points or `tour_…` from /monitor-points), exactly one.
+ */
+export type SafeRouteRequest = { origin: Point; alternatives?: number } & ({ destination: Point; destination_id?: never } | { destination_id: string; destination?: never });
+
+/** Where a route goes: coordinates, or a partner point the Layanan Integrasi resolves by id. */
+export type RouteTarget = Point & { id?: string };
 
 export interface LineString {
   type: 'LineString';
@@ -131,6 +137,8 @@ export interface Route {
 export interface SafeRouteResult {
   recommended_id: string;
   routes: Route[];
+  /** Layanan Integrasi: the resolved partner point for a `destination_id` request, else null. */
+  destination?: { id: string; name: string; lat: number; lon: number } | null;
 }
 
 export type ChangeType =
@@ -150,10 +158,77 @@ export interface Change {
   summary: string;
 }
 
+export interface User {
+  id: string;
+  email: string;
+  display_name: string;
+}
+
+/** POST /auth/login and /auth/refresh (root openapi.yaml Token). */
 export interface Token {
   access_token: string;
   token_type: 'bearer';
   expires_in: number;
+  refresh_token?: string;
+  refresh_expires_in?: number;
+  user?: User;
+}
+
+export interface LoginRequest {
+  email: string;
+  password: string;
+}
+
+export interface RegisterRequest extends LoginRequest {
+  display_name: string;
+}
+
+// ---- Layanan Integrasi combined endpoints (services/integration-service/openapi.yaml)
+
+/** Risk added by the Layanan Integrasi; null until KotaSiaga answered once. */
+export interface PointRisk {
+  cell_id: string | null;
+  risk_level: RiskLevel | null;
+  rain_mm_h: number | null;
+}
+
+export type TourismCategory = 'nature' | 'culture_history' | 'local_culinary' | 'tourism_village' | 'craft';
+
+/** TitikPantau: a JelajahLokal destination (`tour_<id>`). */
+export interface MonitorPoint extends PointRisk {
+  id: string;
+  source_id: string;
+  name: string;
+  /** One of TourismCategory, or `other` for a value JelajahLokal adds later. */
+  category: string;
+  lat: number;
+  lon: number;
+  updated_at: string | null;
+}
+
+/** TitikTujuan: a DonorKita donation event (`dnr_<id>`). */
+export interface DestinationPoint extends PointRisk {
+  id: string;
+  source_id: string;
+  name: string;
+  kind: 'donation_event';
+  organizer: string | null;
+  facility_id: string | null;
+  address: string | null;
+  lat: number;
+  lon: number;
+  opens_at: string | null;
+  closes_at: string | null;
+  slots_total: number | null;
+  slots_available: number | null;
+  capacity_per_hour: number | null;
+  status: string | null;
+  needed_blood_types: string[];
+  updated_at: string | null;
+}
+
+export interface ListMeta extends Meta {
+  total: number;
 }
 
 export interface Subscription {

@@ -31,18 +31,27 @@ function qs(query?: TransportRequest['query']): string {
   return parts.length ? `?${parts.join('&')}` : '';
 }
 
-/** Real HTTP. Not used while the backend is stubbed (EXPO_PUBLIC_API_MODE defaults to `mock`). */
+/** Real HTTP to the Layanan Integrasi (EXPO_PUBLIC_API_MODE=http). */
+export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal }) => Promise<{
+  status: number;
+  text(): Promise<string>;
+  headers: { get(name: string): string | null };
+}>;
+
 export class HttpTransport implements Transport {
-  readonly name = 'kotasiaga';
-  constructor(private baseUrl: string) {}
+  readonly name = 'kotasiaga-int';
+  constructor(
+    private baseUrl: string,
+    private fetchImpl: FetchLike = (url, init) => fetch(url, init),
+  ) {}
 
   async send(req: TransportRequest): Promise<TransportResponse> {
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (req.body !== undefined) headers['Content-Type'] = 'application/json';
     if (req.token) headers.Authorization = `Bearer ${req.token}`;
-    let res: Response;
+    let res: Awaited<ReturnType<FetchLike>>;
     try {
-      res = await fetch(this.baseUrl + req.path + qs(req.query), {
+      res = await this.fetchImpl(this.baseUrl + req.path + qs(req.query), {
         method: req.method,
         headers,
         body: req.body === undefined ? undefined : JSON.stringify(req.body),
@@ -83,8 +92,22 @@ export class MockTransport implements Transport {
   }
 }
 
+/** HTTP mode with a base URL that is not allowed (http:// in a release build): every call fails. */
+export class BlockedTransport implements Transport {
+  readonly name = 'kotasiaga-int-blocked';
+  async send(): Promise<TransportResponse> {
+    throw new NetworkError('EXPO_PUBLIC_API_BASE_URL must be https:// in a release build');
+  }
+}
+
 export function makeTransport(): Transport {
-  if (config.apiMode === 'http' && config.apiBaseUrl) return new HttpTransport(config.apiBaseUrl.replace(/\/$/, ''));
+  if (config.apiMode === 'http') {
+    if (!config.apiBaseUrl) {
+      console.warn('[api] EXPO_PUBLIC_API_BASE_URL is not https://; release builds refuse plain HTTP');
+      return new BlockedTransport();
+    }
+    return new HttpTransport(config.apiBaseUrl);
+  }
   const backend = new MockBackend(config.mockSeed);
   backend.start();
   return new MockTransport(backend);

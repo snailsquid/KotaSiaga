@@ -2,7 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { AppState, Share } from 'react-native';
 import * as Location from 'expo-location';
 import { ApiService, ApiError } from '../api/ApiService';
-import type { Alert, CellRisk, DisasterSignal, Meta, Point, Report, ReportCategory, SafeRouteResult, Status, Subscription, Vote } from '../api/types';
+import type { Alert, CellRisk, DestinationPoint, DisasterSignal, ListMeta, Meta, MonitorPoint, Point, Report, ReportCategory, RouteTarget, SafeRouteResult, Status, Subscription, Vote } from '../api/types';
 import { MOCK_ME, BOUNDS } from '../api/mock/MockBackend';
 import { config } from '../config';
 import { useAuth } from '../auth/AuthProvider';
@@ -37,7 +37,23 @@ interface Data {
   riskChangedAt: Map<string, string>;
   meta: Meta | null;
   loaded: boolean;
+  /** HTTP mode without a session: the Layanan Integrasi refuses reads, so the map asks to sign in. */
+  needsSignIn: boolean;
 }
+
+/** Partner points from the Layanan Integrasi (JelajahLokal TitikPantau, DonorKita TitikTujuan). */
+export interface PointsState {
+  monitor: MonitorPoint[];
+  destination: DestinationPoint[];
+  monitorMeta: ListMeta | null;
+  destinationMeta: ListMeta | null;
+  /** True when the last load failed and there is nothing to show (feature disabled, AGENTS.md §6). */
+  monitorError: boolean;
+  destinationError: boolean;
+}
+
+/** Load partner points every this many polls (feeds change every 30 s to 5 min). */
+const POINTS_EVERY_POLLS = 6;
 
 export interface RouteState {
   key: string;
@@ -48,7 +64,9 @@ export interface RouteState {
 
 interface Store {
   routes: RouteState;
-  loadRoutes: (origin: Point, dest: Point) => void;
+  loadRoutes: (origin: Point, dest: RouteTarget) => void;
+  points: PointsState;
+  pointById: (id: string | undefined) => MonitorPoint | DestinationPoint | undefined;
   subRadius: number;
   setSubRadius: (m: number) => void;
   /** Map center while the map moves (used by "Tambah area" and the report location picker). */
@@ -165,7 +183,9 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     riskChangedAt: new Map(),
     meta: null,
     loaded: false,
+    needsSignIn: ApiService.readsNeedSignIn && !auth.signedIn,
   });
+  const [points, setPoints] = useState<PointsState>({ monitor: [], destination: [], monitorMeta: null, destinationMeta: null, monitorError: false, destinationError: false });
   const dataRef = useRef(data);
   dataRef.current = data;
   const [online, setOnline] = useState(true);
@@ -183,14 +203,16 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   const meRef = useRef(me);
   meRef.current = me;
 
-  const applyMeta = useCallback((key: string, m: Meta) => {
+  // `trackSeq` = false for Layanan Integrasi lists: their meta.seq is that service's own counter,
+  // not KotaSiaga's change-feed seq, so it must never move the /changes?since cursor.
+  const applyMeta = useCallback((key: string, m: Meta, trackSeq = true) => {
     staleRef.current[key] = m.stale;
-    if (m.seq > seqRef.current) seqRef.current = m.seq;
+    if (trackSeq && m.seq > seqRef.current) seqRef.current = m.seq;
     const anyStale = Object.values(staleRef.current).some(Boolean);
     setData((d) => {
       const prev = d.meta;
       const next: Meta = {
-        seq: Math.max(prev?.seq ?? 0, m.seq),
+        seq: trackSeq ? Math.max(prev?.seq ?? 0, m.seq) : prev?.seq ?? 0,
         updated_at: !prev || m.updated_at > prev.updated_at ? m.updated_at : prev.updated_at,
         source: m.source,
         stale: anyStale,
@@ -199,57 +221,93 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
+  const authRef = useRef(auth);
+  authRef.current = auth;
+  /** A read answered 401 (session over and refresh refused): drop the session, ask to sign in. */
+  const onReadError = useCallback((e: unknown) => {
+    if (e instanceof ApiError && e.status === 401 && ApiService.readsNeedSignIn) {
+      authRef.current.sessionEnded();
+      setData((d) => ({ ...d, needsSignIn: true }));
+    }
+  }, []);
+
+  const loadPoints = useCallback(async () => {
+    const [m, d] = await Promise.allSettled([ApiService.monitorPoints(), ApiService.destinationPoints()]);
+    if (m.status === 'fulfilled') applyMeta('monitor', m.value.meta, false);
+    else onReadError(m.reason);
+    if (d.status === 'fulfilled') applyMeta('destination', d.value.meta, false);
+    else onReadError(d.reason);
+    setPoints((p) => ({
+      monitor: m.status === 'fulfilled' ? m.value.data : p.monitor,
+      monitorMeta: m.status === 'fulfilled' ? m.value.meta : p.monitorMeta,
+      monitorError: m.status === 'rejected' && p.monitor.length === 0,
+      destination: d.status === 'fulfilled' ? d.value.data : p.destination,
+      destinationMeta: d.status === 'fulfilled' ? d.value.meta : p.destinationMeta,
+      destinationError: d.status === 'rejected' && p.destination.length === 0,
+    }));
+  }, [applyMeta, onReadError]);
+
   const loadReports = useCallback(async () => {
     try {
       const r = await ApiService.reports({ bbox: CITY, limit: 200 });
       applyMeta('reports', r.meta);
       setData((d) => ({ ...d, reports: r.data }));
-    } catch {
-      /* keep current data */
+    } catch (e) {
+      onReadError(e); // keep current data
     }
-  }, [applyMeta]);
+  }, [applyMeta, onReadError]);
 
   const loadRisk = useCallback(async () => {
     try {
       const r = await ApiService.riskInBox(CITY);
       applyMeta('risk', r.meta);
       setData((d) => ({ ...d, cells: new Map(r.data.map((c) => [c.cell_id, c])) }));
-    } catch {
+    } catch (e) {
+      onReadError(e);
       setData((d) => (d.cells.size ? d : { ...d, cells: new Map() }));
     }
-  }, [applyMeta]);
+  }, [applyMeta, onReadError]);
 
   const loadDisasters = useCallback(async () => {
     try {
       const r = await ApiService.disasters(CITY);
       applyMeta('disasters', r.meta);
       setData((d) => ({ ...d, disasters: r.data }));
-    } catch {
-      /* keep */
+    } catch (e) {
+      onReadError(e); // keep
     }
-  }, [applyMeta]);
+  }, [applyMeta, onReadError]);
 
   const loadStatus = useCallback(async () => {
     try {
       const r = await ApiService.status(focusRef.current, 1000);
       applyMeta('status', r.meta);
       setData((d) => ({ ...d, status: r.data, statusError: false }));
-    } catch {
+    } catch (e) {
+      onReadError(e);
       setData((d) => ({ ...d, statusError: d.status === null }));
     }
-  }, [applyMeta]);
+  }, [applyMeta, onReadError]);
+
+  const signedInRef = useRef(auth.signedIn);
+  signedInRef.current = auth.signedIn;
+  /** Reads are possible: mock mode, or HTTP mode with a session. */
+  const canRead = useCallback(() => !ApiService.readsNeedSignIn || signedInRef.current, []);
 
   const refreshAll = useCallback(async () => {
-    await Promise.all([loadReports(), loadRisk(), loadDisasters(), loadStatus()]);
+    if (!canRead()) {
+      setData((d) => ({ ...d, needsSignIn: true, loaded: true }));
+      return;
+    }
+    setData((d) => ({ ...d, needsSignIn: false }));
+    await Promise.all([loadReports(), loadRisk(), loadDisasters(), loadStatus(), loadPoints()]);
     setData((d) => ({ ...d, loaded: true }));
-  }, [loadReports, loadRisk, loadDisasters, loadStatus]);
+  }, [canRead, loadReports, loadRisk, loadDisasters, loadStatus, loadPoints]);
 
   // ---------------------------------------------------------------- account data
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [readAlerts, setReadAlerts] = useState<Set<string>>(new Set());
-  const signedInRef = useRef(auth.signedIn);
-  signedInRef.current = auth.signedIn;
 
   const refreshAccountData = useCallback(async () => {
     if (!signedInRef.current) return;
@@ -272,7 +330,11 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
 
   // ---------------------------------------------------------------- live updates (AGENTS.md §7 mobile)
   const myReportsRef = useRef<Set<string>>(new Set());
+  const pollN = useRef(0);
   const poll = useCallback(async () => {
+    if (!canRead()) return;
+    pollN.current += 1;
+    if (pollN.current % POINTS_EVERY_POLLS === 0) loadPoints();
     try {
       const r = await ApiService.changes(seqRef.current);
       if (r.meta.reset) {
@@ -296,7 +358,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       const prevLevel = dataRef.current.status?.risk_level;
       const jobs: Promise<unknown>[] = [];
       if (types.has('report')) jobs.push(loadReports());
-      if (types.has('risk')) jobs.push(loadRisk());
+      if (types.has('risk')) jobs.push(loadRisk(), loadPoints());
       if (types.has('disaster')) jobs.push(loadDisasters());
       if (types.has('weather') || types.has('risk') || types.has('report')) jobs.push(loadStatus());
       if (types.has('risk') && signedInRef.current) jobs.push(refreshAccountData());
@@ -321,14 +383,16 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
           }
         }
       }
-    } catch {
+    } catch (e) {
+      onReadError(e);
       setData((d) => (d.meta ? { ...d, meta: { ...d.meta, stale: true } } : d));
     }
-  }, [applyMeta, loadDisasters, loadReports, loadRisk, loadStatus, refreshAccountData, refreshAll, showToast]);
+  }, [applyMeta, canRead, loadDisasters, loadPoints, loadReports, loadRisk, loadStatus, onReadError, refreshAccountData, refreshAll, showToast]);
 
+  // First load, and again whenever the session starts or ends (HTTP reads need a JWT).
   useEffect(() => {
     refreshAll();
-  }, [refreshAll]);
+  }, [refreshAll, auth.signedIn]);
 
   useEffect(() => {
     // Poll while the app is in the foreground; stop in background (no SSE in React Native).
@@ -378,19 +442,31 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   // ---------------------------------------------------------------- routes
   const [routes, setRoutes] = useState<RouteState>({ key: '', result: null, loading: false, error: null });
   const routeKeyRef = useRef('');
-  const loadRoutes = useCallback(async (origin: Point, dest: Point) => {
-    const key = `${origin.lat.toFixed(5)},${origin.lon.toFixed(5)}>${dest.lat.toFixed(5)},${dest.lon.toFixed(5)}`;
+  const loadRoutes = useCallback(async (origin: Point, dest: RouteTarget) => {
+    const key = `${origin.lat.toFixed(5)},${origin.lon.toFixed(5)}>${dest.id ?? ''}@${dest.lat.toFixed(5)},${dest.lon.toFixed(5)}`;
     routeKeyRef.current = key;
     setRoutes((r) => ({ key, result: r.key === key ? r.result : null, loading: true, error: null }));
     try {
-      const result = await ApiService.safeRoute(origin, dest, 3);
+      // A donation event or destination goes as destination_id (the Layanan Integrasi resolves it).
+      const result = await ApiService.safeRoute(origin, { id: dest.id, lat: dest.lat, lon: dest.lon }, 3);
       if (routeKeyRef.current === key) setRoutes({ key, result, loading: false, error: null });
     } catch (e) {
       if (routeKeyRef.current !== key) return;
-      const msg = e instanceof ApiError && e.code === 'rate_limited' ? 'Coba lagi sebentar lagi.' : 'Rute aman belum tersedia';
+      onReadError(e);
+      const msg =
+        e instanceof ApiError && e.code === 'rate_limited'
+          ? 'Coba lagi sebentar lagi.'
+          : e instanceof ApiError && e.code === 'not_found'
+            ? 'Lokasi ini tidak ada lagi di data mitra.'
+            : 'Rute aman belum tersedia';
       setRoutes({ key, result: null, loading: false, error: msg });
     }
-  }, []);
+  }, [onReadError]);
+
+  const pointById = useCallback(
+    (id: string | undefined) => (id ? (id.startsWith('dnr_') ? points.destination.find((p) => p.id === id) : points.monitor.find((p) => p.id === id)) : undefined),
+    [points],
+  );
 
   const go = useCallback((to: SheetView, snap?: Snap) => dispatch({ type: 'go', to, snap }), []);
   const home = useCallback(() => dispatch({ type: 'home' }), []);
@@ -493,6 +569,8 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
         case 'subscriptions':
           dispatch({ type: 'go', to: { view: 'subscriptions' } });
           break;
+        case 'browse':
+          break; // the data reload runs on the session change
       }
     },
     [handleActionError, showToast],
@@ -511,6 +589,8 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   const value: Store = {
     routes,
     loadRoutes,
+    points,
+    pointById,
     subRadius,
     setSubRadius,
     liveCenter,

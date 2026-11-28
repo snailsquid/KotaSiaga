@@ -3,16 +3,13 @@ import type { Point, ReportCategory, Vote } from '../api/types';
 export type PlaceRefKind = 'place' | 'tourism' | 'donor' | 'pin' | 'me' | 'subscription';
 
 export interface PlaceRef {
+  /** For `tourism` and `donor`: the Layanan Integrasi id (`tour_…`, `dnr_…`), used as destination_id. */
   id?: string;
   kind: PlaceRefKind;
   name: string;
   address?: string;
   lat: number;
   lon: number;
-  category?: string;
-  opens_at?: string;
-  closes_at?: string;
-  free_slots?: number;
 }
 
 /** Actions that need an account (spec §8.1). They continue by themselves after sign-in. */
@@ -21,7 +18,9 @@ export type PendingAction =
   | { type: 'submit'; cat: ReportCategory; at: Point }
   | { type: 'watch'; center: Point; name?: string }
   | { type: 'alerts' }
-  | { type: 'subscriptions' };
+  | { type: 'subscriptions' }
+  /** HTTP mode: the map itself needs an account (Layanan Integrasi reads need a JWT). */
+  | { type: 'browse' };
 
 export type SheetView =
   | { view: 'home' }

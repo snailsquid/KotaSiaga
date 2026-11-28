@@ -3,14 +3,19 @@ import type {
   Alert,
   CellRisk,
   Change,
+  DestinationPoint,
   DisasterSignal,
+  ListMeta,
   Meta,
+  MonitorPoint,
+  PointRisk,
   Report,
   Route,
   SafeRouteResult,
   Status,
   Subscription,
   Token,
+  User,
   Weather,
 } from './types';
 
@@ -103,7 +108,12 @@ function route(r: any): Route {
 
 export function safeRoute(s: any): SafeRouteResult {
   need(s && isStr(s.recommended_id) && Array.isArray(s.routes), 'SafeRouteResult');
-  return { recommended_id: s.recommended_id, routes: s.routes.map(route) };
+  const out: SafeRouteResult = { recommended_id: s.recommended_id, routes: s.routes.map(route) };
+  // Layanan Integrasi adds the resolved partner point for a destination_id request.
+  const d = s.destination;
+  if (d && isStr(d.id) && isStr(d.name) && isNum(d.lat) && isNum(d.lon)) out.destination = { id: d.id, name: text(d.name, 120) ?? '', lat: d.lat, lon: d.lon };
+  else if (s.destination === null) out.destination = null;
+  return out;
 }
 
 export function change(c: any): Change {
@@ -121,9 +131,92 @@ export function alert(a: any): Alert {
   return { id: a.id, subscription_id: a.subscription_id, cell_id: a.cell_id, risk_level: a.risk_level, at: a.at, message: a.message };
 }
 
+export function user(u: any): User {
+  need(u && isStr(u.id) && isStr(u.email) && isStr(u.display_name), 'User');
+  return { id: u.id, email: u.email, display_name: text(u.display_name, 60) ?? '' };
+}
+
 export function token(t: any): Token {
   need(t && isStr(t.access_token) && t.token_type === 'bearer' && isNum(t.expires_in), 'Token');
-  return { access_token: t.access_token, token_type: 'bearer', expires_in: t.expires_in };
+  const out: Token = { access_token: t.access_token, token_type: 'bearer', expires_in: t.expires_in };
+  if (isStr(t.refresh_token)) out.refresh_token = t.refresh_token;
+  if (isNum(t.refresh_expires_in)) out.refresh_expires_in = t.refresh_expires_in;
+  if (t.user) out.user = user(t.user);
+  return out;
+}
+
+// ---------------------------------------------------------------- Layanan Integrasi (integration-service/openapi.yaml)
+
+// Bidi overrides, zero-width and control characters: partner text is shown as plain text only.
+// eslint-disable-next-line no-control-regex
+const UNSAFE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g;
+
+/** Untrusted partner text: strip control/invisible characters, trim, cap. Null when empty. */
+export function text(v: unknown, max: number): string | null {
+  if (!isStr(v)) return null;
+  const t = v.replace(UNSAFE, '').replace(/\s+/g, ' ').trim().slice(0, max);
+  return t || null;
+}
+
+const optStr = (v: unknown, max = 64) => text(v, max);
+const optInt = (v: unknown) => (isNum(v) && v >= 0 ? Math.floor(v) : null);
+const optTime = (v: unknown) => (isStr(v) && !Number.isNaN(Date.parse(v)) ? v : null);
+const inArea = (lat: unknown, lon: unknown) => isNum(lat) && isNum(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180;
+
+function pointRisk(p: any): PointRisk {
+  return {
+    cell_id: isStr(p.cell_id) && /^c_\d+_\d+$/.test(p.cell_id) ? p.cell_id : null,
+    risk_level: oneOf(p.risk_level, RISK) ? p.risk_level : null,
+    rain_mm_h: isNum(p.rain_mm_h) ? p.rain_mm_h : null,
+  };
+}
+
+export function monitorPoint(p: any): MonitorPoint {
+  const name = p ? text(p.name, 120) : null;
+  need(p && isStr(p.id) && p.id.startsWith('tour_') && isStr(p.source_id) && name !== null && isStr(p.category) && inArea(p.lat, p.lon), 'MonitorPoint');
+  return {
+    id: p.id.slice(0, 80),
+    source_id: p.source_id.slice(0, 64),
+    name,
+    category: text(p.category, 40)?.toLowerCase() ?? 'other',
+    lat: p.lat,
+    lon: p.lon,
+    updated_at: optTime(p.updated_at),
+    ...pointRisk(p),
+  };
+}
+
+export function destinationPoint(p: any): DestinationPoint {
+  const name = p ? text(p.name, 120) : null;
+  need(p && isStr(p.id) && p.id.startsWith('dnr_') && isStr(p.source_id) && name !== null && p.kind === 'donation_event' && inArea(p.lat, p.lon), 'DestinationPoint');
+  const total = optInt(p.slots_total);
+  let free = optInt(p.slots_available);
+  if (free !== null && total !== null && free > total) free = total;
+  return {
+    id: p.id.slice(0, 80),
+    source_id: p.source_id.slice(0, 64),
+    name,
+    kind: 'donation_event',
+    organizer: optStr(p.organizer, 120),
+    facility_id: optStr(p.facility_id),
+    address: optStr(p.address, 200),
+    lat: p.lat,
+    lon: p.lon,
+    opens_at: optTime(p.opens_at),
+    closes_at: optTime(p.closes_at),
+    slots_total: total,
+    slots_available: free,
+    capacity_per_hour: optInt(p.capacity_per_hour),
+    status: optStr(p.status, 32),
+    needed_blood_types: Array.isArray(p.needed_blood_types) ? p.needed_blood_types.filter((b: unknown) => isStr(b) && /^(o|a|b|ab)_(positive|negative)$/.test(b)).slice(0, 8) : [],
+    updated_at: optTime(p.updated_at),
+    ...pointRisk(p),
+  };
+}
+
+export function listMeta(m: any): ListMeta {
+  const base = meta(m);
+  return { ...base, total: isNum(m.total) ? m.total : 0 };
 }
 
 export const list = <T>(fn: (x: any) => T) => (xs: any): T[] => {

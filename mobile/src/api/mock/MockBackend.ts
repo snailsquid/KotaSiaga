@@ -27,6 +27,8 @@ import type {
 } from '../types';
 import { M_PER_DEG_LAT, M_PER_DEG_LON, distanceM, offset, parseBbox, inBbox } from '../../domain/geo';
 import { CATEGORIES } from '../../domain/categories';
+import { mockDestinationPoints, mockMonitorPoints } from './partners';
+import { SERVICE_AREA, cellCenter, cellOf as gridCellOf, cellsIn } from '../../domain/grid';
 import { RISK_LABEL, RISK_ORDER } from '../../domain/risk';
 import { STREETS, nearestStreet } from './gazetteer';
 import { config } from '../../config';
@@ -50,22 +52,15 @@ export const BOUNDS = { minLat: -6.98, maxLat: -6.84, minLon: 107.54, maxLon: 10
 /** Where the demo user stands when device location is not used (near Jl. Pasteur / Cihampelas). */
 export const MOCK_ME: Point = { lat: -6.893, lon: 107.604 };
 
-const D_LAT = RULES.cellSizeM / M_PER_DEG_LAT;
-const D_LON = RULES.cellSizeM / M_PER_DEG_LON;
-const ROWS = Math.ceil((BOUNDS.maxLat - BOUNDS.minLat) / D_LAT);
-const COLS = Math.ceil((BOUNDS.maxLon - BOUNDS.minLon) / D_LON);
+// Same grid as the Rust core (domain/grid.ts mirrors risk/grid.rs), restricted to the mock area.
+const MOCK_CELLS = cellsIn(BOUNDS);
 
 export function cellOf(p: Point): { i: number; j: number; id: string } {
-  const i = Math.max(0, Math.min(ROWS - 1, Math.floor((p.lat - BOUNDS.minLat) / D_LAT)));
-  const j = Math.max(0, Math.min(COLS - 1, Math.floor((p.lon - BOUNDS.minLon) / D_LON)));
-  return { i, j, id: `c_${i}_${j}` };
+  const c = gridCellOf(p) ?? gridCellOf({ lat: Math.min(SERVICE_AREA.maxLat, Math.max(SERVICE_AREA.minLat, p.lat)), lon: Math.min(SERVICE_AREA.maxLon, Math.max(SERVICE_AREA.minLon, p.lon)) })!;
+  return { i: c.row, j: c.col, id: c.id };
 }
 
-export function cellCenter(id: string): Point | null {
-  const m = /^c_(\d+)_(\d+)$/.exec(id);
-  if (!m) return null;
-  return { lat: BOUNDS.minLat + (Number(m[1]) + 0.5) * D_LAT, lon: BOUNDS.minLon + (Number(m[2]) + 0.5) * D_LON };
-}
+export { cellCenter };
 
 function mulberry32(seed: number) {
   let a = seed >>> 0;
@@ -118,6 +113,17 @@ export class MockBackend {
   private alerts = new Map<string, Alert[]>();
   private users = new Map<string, number>(); // user id -> reputation
   private tokens = new Map<string, string>(); // token -> user id
+  private refreshTokens = new Map<string, string>(); // refresh token -> user id (single use)
+  /**
+   * Accounts: email -> { id, password, display_name }. The seeded demo account has no stored
+   * password and accepts any non-empty one (in-app mock only, so no credential lives in git).
+   */
+  private accounts = new Map<string, { id: string; password: string | null; display_name: string }>([
+    ['warga.uji@example.com', { id: 'user_app', password: null, display_name: 'Warga Uji' }],
+  ]);
+  /** Simulated partner outage (upstream_down with upstream tourism/health). */
+  private partnerDownUntil: Record<'tourism' | 'health', number> = { tourism: 0, health: 0 };
+  private lastPoints: { tourism: unknown[] | null; health: unknown[] | null } = { tourism: null, health: null };
   private storm = { lat: -6.8935, lon: 107.599, base: 55, until: 0 };
   private temp = 24;
   private tickN = 0;
@@ -444,10 +450,10 @@ export class MockBackend {
     }
     let transitions = 0;
     const raised: { id: string; center: Point; level: RiskLevel }[] = [];
-    for (let i = 0; i < ROWS; i++) {
-      for (let j = 0; j < COLS; j++) {
-        const id = `c_${i}_${j}`;
-        const center = { lat: BOUNDS.minLat + (i + 0.5) * D_LAT, lon: BOUNDS.minLon + (j + 0.5) * D_LON };
+    for (const cell of MOCK_CELLS) {
+      {
+        const id = cell.id;
+        const center = cellCenter(id)!;
         const rain = this.rainAt(center);
         const reps = verified.get(id) ?? [];
         const dis = disasterCells.get(id) ?? 0;
@@ -613,7 +619,7 @@ export class MockBackend {
   }
 
   // ---------------------------------------------------------------- scenarios
-  runScenario(name: MockScenario, lat?: number, lon?: number) {
+  runScenario(name: MockScenario, lat?: number, lon?: number, upstream?: string) {
     const at = lat !== undefined && lon !== undefined ? { lat, lon } : undefined;
     this.scenario = name;
     switch (name) {
@@ -650,10 +656,12 @@ export class MockBackend {
         this.disasterStep(at ?? offset(MOCK_ME, 600, -400));
         break;
       case 'upstream_down':
-        this.upstreamDownUntil = Date.now() + 30000;
+        if (upstream === 'tourism' || upstream === 'health') this.partnerDownUntil[upstream] = Date.now() + 30000;
+        else this.upstreamDownUntil = Date.now() + 30000;
         break;
       case 'recover':
         this.upstreamDownUntil = 0;
+        this.partnerDownUntil = { tourism: 0, health: 0 };
         this.storm.base = 0;
         this.storm.until = 0;
         this.scenario = null;
@@ -673,6 +681,14 @@ export class MockBackend {
     this.recomputeRisk();
   }
 
+  /** Layanan Integrasi adds the KotaSiaga risk of the point's cell. */
+  private withRisk<T extends { lat: number; lon: number }>(x: T) {
+    const id = cellOf(x).id;
+    const c = this.cells.get(id);
+    const rain = c?.factors.find((f) => f.type === 'rain')?.value ?? null;
+    return { ...x, cell_id: c ? id : null, risk_level: c?.risk_level ?? null, rain_mm_h: rain };
+  }
+
   // ---------------------------------------------------------------- HTTP-like router
   handle(req: Req): Resp {
     const { method, path, query } = req;
@@ -685,7 +701,7 @@ export class MockBackend {
       body: { error: { code, message, request_id: this.id('req') } },
     });
     const user = req.token ? this.tokens.get(req.token) : undefined;
-    const needUser = () => (user ? null : err(401, 'invalid_api_key', 'Token tidak valid'));
+    const needUser = () => (user ? null : err(401, 'invalid_token', 'Token tidak valid'));
     const point = (): Point | null => {
       const lat = Number(query.lat);
       const lon = Number(query.lon);
@@ -782,12 +798,36 @@ export class MockBackend {
     if (method === 'POST' && path === '/routes/safe') {
       const b = req.body ?? {};
       const o = b.origin;
-      const d = b.destination;
+      let d = b.destination;
+      let resolved: any = null;
+      if (d && b.destination_id) return err(422, 'validation_error', 'Isi destination atau destination_id (salah satu)');
+      if (typeof b.destination_id === 'string') {
+        const all: any[] = [...mockDestinationPoints(Date.now()), ...mockMonitorPoints(Date.now())];
+        resolved = all.find((x) => x.id === b.destination_id) ?? null;
+        if (!resolved) return err(404, 'not_found', 'destination_id tidak ditemukan di /destination-points atau /monitor-points');
+        d = { lat: resolved.lat, lon: resolved.lon };
+      }
       if (!o || !d || !Number.isFinite(o.lat) || !Number.isFinite(o.lon) || !Number.isFinite(d.lat) || !Number.isFinite(d.lon)) {
         return err(422, 'validation_error', 'origin dan destination wajib');
       }
       if (stale) return err(503, 'upstream_unavailable', 'Layanan rute sedang tidak tersedia');
-      return ok(this.safeRoutes(o, d, Number(b.alternatives ?? 3) || 3));
+      const routes = this.safeRoutes(o, d, Number(b.alternatives ?? 3) || 3);
+      return ok({ ...routes, destination: resolved ? this.withRisk(resolved) : null });
+    }
+
+    if (method === 'GET' && (path === '/monitor-points' || path === '/destination-points')) {
+      const which = path === '/monitor-points' ? 'tourism' : 'health';
+      const b = query.bbox ? parseBbox(query.bbox) : null;
+      if (query.bbox && !b) return err(422, 'validation_error', 'bbox tidak valid');
+      const down = Date.now() < this.partnerDownUntil[which];
+      let items: any[] | null = down ? this.lastPoints[which] : which === 'tourism' ? mockMonitorPoints(Date.now()) : mockDestinationPoints(Date.now());
+      if (!items) return err(503, 'upstream_unavailable', which === 'tourism' ? 'Data destinasi wisata (JelajahLokal) belum tersedia' : 'Data kegiatan donor (DonorKita) belum tersedia');
+      if (!down) this.lastPoints[which] = items;
+      items = items.map((x) => this.withRisk(x));
+      if (b) items = items.filter((x) => inBbox(x, b));
+      if (query.risk_level) items = items.filter((x) => x.risk_level === query.risk_level);
+      if (query.category) items = items.filter((x) => x.category === query.category);
+      return ok(items.slice(offsetN, offsetN + limit), down || stale, 200, { total: items.length } as Partial<Meta>);
     }
 
     if (method === 'GET' && path === '/changes') {
@@ -798,15 +838,64 @@ export class MockBackend {
       return ok(this.changes.filter((c) => c.seq > since).slice(0, limit));
     }
 
-    // GAP: not in openapi.yaml yet (proposed additive change, see README).
+    // Accounts (root openapi.yaml /auth/*). Test data only.
+    const issue = (uid: string) => {
+      const access = `mock.${this.id('jwt')}`;
+      const refresh = `mock.${this.id('rt')}`;
+      this.tokens.set(access, uid);
+      this.refreshTokens.set(refresh, uid);
+      if (!this.users.has(uid)) this.users.set(uid, 0.6);
+      const acct = [...this.accounts.entries()].find(([, a]) => a.id === uid);
+      return {
+        access_token: access,
+        token_type: 'bearer',
+        expires_in: 3600,
+        refresh_token: refresh,
+        refresh_expires_in: 30 * 86400,
+        user: { id: uid, email: acct?.[0] ?? `${uid}@example.com`, display_name: acct?.[1].display_name ?? 'Warga' },
+      };
+    };
+    if (method === 'POST' && path === '/auth/register') {
+      const b = req.body ?? {};
+      const email = typeof b.email === 'string' ? b.email.trim().toLowerCase() : '';
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || typeof b.password !== 'string' || b.password.length < 8 || typeof b.display_name !== 'string' || !b.display_name.trim() || b.display_name.length > 60) {
+        return err(422, 'validation_error', 'email, password (min 8) dan display_name wajib');
+      }
+      if (this.accounts.has(email)) return err(409, 'conflict', 'Email sudah terdaftar');
+      const id = this.id('user');
+      this.accounts.set(email, { id, password: b.password, display_name: b.display_name.trim() });
+      return { status: 201, body: { data: { id, email, display_name: b.display_name.trim() } } };
+    }
+    if (method === 'POST' && path === '/auth/login') {
+      const b = req.body ?? {};
+      if (typeof b.email !== 'string' || typeof b.password !== 'string') return err(422, 'validation_error', 'email dan password wajib');
+      const a = this.accounts.get(b.email.trim().toLowerCase());
+      if (!a || !b.password || (a.password !== null && a.password !== b.password)) return err(401, 'invalid_credentials', 'Email atau kata sandi salah');
+      return { status: 200, body: { data: issue(a.id) } };
+    }
+    if (method === 'POST' && path === '/auth/refresh') {
+      const rt = req.body?.refresh_token;
+      if (typeof rt !== 'string') return err(422, 'validation_error', 'refresh_token wajib');
+      const uid = this.refreshTokens.get(rt);
+      if (!uid) return err(401, 'invalid_token', 'Refresh token tidak valid');
+      this.refreshTokens.delete(rt);
+      return { status: 200, body: { data: issue(uid) } };
+    }
+    if (method === 'POST' && path === '/auth/logout') {
+      if (typeof req.body?.refresh_token === 'string') this.refreshTokens.delete(req.body.refresh_token);
+      return { status: 204, body: null };
+    }
+    if (method === 'GET' && path === '/auth/me') {
+      const deny = needUser();
+      if (deny) return deny;
+      const acct = [...this.accounts.entries()].find(([, a]) => a.id === user);
+      return { status: 200, body: { data: { id: user, email: acct?.[0] ?? `${user}@example.com`, display_name: acct?.[1].display_name ?? 'Warga' } } };
+    }
+    // Not in any contract: Google id_token -> our JWT. Kept for the simulated Google button.
     if (method === 'POST' && path === '/auth/sso') {
       const t = req.body?.id_token;
       if (typeof t !== 'string' || !t) return err(422, 'validation_error', 'id_token wajib');
-      const uid = 'user_app';
-      this.users.set(uid, 0.6);
-      const token = `mock.${this.id('jwt')}`;
-      this.tokens.set(token, uid);
-      return { status: 200, body: { data: { access_token: token, token_type: 'bearer', expires_in: 86400 } } };
+      return { status: 200, body: { data: issue('user_app') } };
     }
 
     if (method === 'GET' && path === '/subscriptions') {
@@ -850,7 +939,7 @@ export class MockBackend {
       const name = req.body?.name as MockScenario;
       const valid: MockScenario[] = ['rain_storm', 'flood_verified', 'road_closure', 'event_crowd', 'disaster_signal', 'upstream_down', 'recover', 'reset'];
       if (!valid.includes(name)) return err(422, 'validation_error', 'Skenario tidak dikenal');
-      this.runScenario(name, req.body?.lat, req.body?.lon);
+      this.runScenario(name, req.body?.lat, req.body?.lon, req.body?.upstream);
       return ok({ name });
     }
 

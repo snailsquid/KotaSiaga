@@ -3,7 +3,8 @@ import { AccessibilityInfo, Animated, StyleSheet, View } from 'react-native';
 import { Marker } from 'react-native-maps';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Text } from 'react-native-paper';
-import { theme } from '../theme/theme';
+import { riskColors, theme } from '../theme/theme';
+import type { RiskLevel } from '../api/types';
 
 const c = theme.colors;
 
@@ -101,12 +102,15 @@ export function ClusterBubble({ lat, lon, count, onPress }: { lat: number; lon: 
   );
 }
 
-export function PointMarker(props: { lat: number; lon: number; icon: string; label: string; onPress: () => void }) {
+/** Partner point. Waspada/Bahaya get a risk-colored ring (the label always says the level). */
+export function PointMarker(props: { lat: number; lon: number; icon: string; label: string; risk?: RiskLevel | null; onPress: () => void }) {
   const [track, setTrack] = useState(true);
   useEffect(() => {
+    setTrack(true);
     const t = setTimeout(() => setTrack(false), 500);
     return () => clearTimeout(t);
-  }, []);
+  }, [props.risk]);
+  const ring = props.risk && props.risk !== 'safe' ? { borderColor: riskColors[props.risk].line, borderWidth: 3 } : null;
   return (
     <Marker
       coordinate={{ latitude: props.lat, longitude: props.lon }}
@@ -116,7 +120,7 @@ export function PointMarker(props: { lat: number; lon: number; icon: string; lab
       zIndex={15}
       accessibilityLabel={props.label}
     >
-      <View style={styles.point}>
+      <View style={[styles.point, ring]}>
         <MaterialCommunityIcons name={props.icon as any} size={16} color={c.onTertiaryContainer} />
       </View>
     </Marker>

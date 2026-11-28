@@ -68,8 +68,8 @@ const LAYER_ROWS: { key: keyof Layers; label: string; unavailable?: boolean }[] 
   { key: 'risk', label: 'Area risiko' },
   { key: 'reports', label: 'Laporan warga' },
   { key: 'disasters', label: 'Sinyal bencana' },
-  { key: 'tourism', label: 'Destinasi wisata' },
-  { key: 'donor', label: 'Lokasi donor darah' },
+  { key: 'tourism', label: 'Destinasi wisata (JelajahLokal)' },
+  { key: 'donor', label: 'Kegiatan donor darah (DonorKita)' },
 ];
 
 /** "Lapisan" card over the map, not the main sheet (spec §4.4). Closes on tap outside. */
@@ -81,19 +81,23 @@ export function LayersMenu({ sheetTop, onClose }: { sheetTop: SharedValue<number
     <>
       <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Tutup lapisan peta" />
       <Animated.View style={[styles.layers, style]} accessibilityViewIsModal>
-        {LAYER_ROWS.map((row) => (
+        {LAYER_ROWS.map((row) => {
+          // A partner feed with no data at all disables its layer (AGENTS.md §6).
+          const unavailable = row.unavailable || (row.key === 'tourism' && s.points.monitorError) || (row.key === 'donor' && s.points.destinationError);
+          return (
           <Checkbox.Item
             key={row.key}
-            label={row.unavailable ? `${row.label} · Data tidak tersedia` : row.label}
-            status={s.layers[row.key] ? 'checked' : 'unchecked'}
-            disabled={row.unavailable}
+            label={unavailable ? `${row.label} · Data belum tersedia` : row.label}
+            status={s.layers[row.key] && !unavailable ? 'checked' : 'unchecked'}
+            disabled={unavailable}
             onPress={() => s.setLayers({ ...s.layers, [row.key]: !s.layers[row.key] })}
             position="leading"
             labelVariant="labelLarge"
             style={styles.layerRow}
             labelStyle={{ textAlign: 'left' }}
           />
-        ))}
+          );
+        })}
         <Divider style={{ marginVertical: 8 }} />
         <View style={styles.legend} accessible accessibilityLabel="Keterangan: lingkaran terisi berarti sudah dipastikan warga. Lingkaran putus-putus berarti perlu dipastikan. Oranye berarti Waspada. Merah berarti Bahaya.">
           <LegendRow swatch={<View style={[styles.dot, { backgroundColor: c.inverseSurface, borderColor: '#FFF', borderStyle: 'solid' }]} />} text="Sudah dipastikan warga" />

@@ -8,9 +8,16 @@
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
-      "supportsTablet": false
+      "supportsTablet": false,
+      "bundleIdentifier": "id.kotasiaga.mobile"
     },
     "android": {
+      "package": "id.kotasiaga.mobile",
+      "versionCode": 1,
+      "permissions": [
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION"
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#D1E4FF",
         "foregroundImage": "./assets/android-icon-foreground.png",

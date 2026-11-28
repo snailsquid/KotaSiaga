@@ -6,8 +6,18 @@ an extended "Lapor" button and one bottom sheet whose content changes. Built fro
 prototype in [docs/design/prototype.dc.html](../docs/design/prototype.dc.html). Rules:
 [AGENTS.md](../AGENTS.md).
 
-**Frontend only.** Every request goes through one `ApiService`, which currently talks to an
-in-app mock backend. No real backend is called unless `EXPO_PUBLIC_API_MODE=http` is set.
+Every request goes through one `ApiService` with one of two backends:
+
+| Mode | `EXPO_PUBLIC_API_MODE` | Backend | Used by |
+|---|---|---|---|
+| **HTTP** | `http` | The off-STB **Layanan Integrasi** (`services/integration-service`, contract [`services/integration-service/openapi.yaml`](../services/integration-service/openapi.yaml)) at `EXPO_PUBLIC_API_BASE_URL`, default `https://kotasiaga-int.arkk.dev/api` | The APK (`eas.json` preview and production profiles) |
+| **MOCK** | `mock` (default) | In-app mock that answers in the same contract | `npx expo start`, demos without network |
+
+In HTTP mode the app needs one base URL and one user JWT. The Layanan Integrasi joins three APIs:
+KotaSiaga (risk, weather, reports, safe routes, accounts; passed through to the STB at
+`https://2bintang1hati.stei.site/api`), **JelajahLokal** destinations as `GET /monitor-points`
+(TitikPantau) and **DonorKita** donation events as `GET /destination-points` (TitikTujuan).
+**No `X-API-Key` is in the app or the APK**: app users send their own JWT from `/auth/login`.
 
 ## Run
 
@@ -15,43 +25,145 @@ in-app mock backend. No real backend is called unless `EXPO_PUBLIC_API_MODE=http
 cd mobile
 npm install
 cp .env.example .env      # optional; defaults work. Never commit .env
-npx expo start            # press a (Android) or i (iOS), or scan with Expo Go
+npx expo start            # MOCK mode. Press a (Android) or i (iOS), or scan with Expo Go
 ```
 
-- Default is `MOCK` mode. The user is placed near Jl. Pasteur, Bandung, so the demo works anywhere
-  (`EXPO_PUBLIC_USE_DEVICE_LOCATION=true` uses the phone's GPS).
-- Sign-in is simulated with a test account ("Warga Uji") until Google client IDs are set in `.env`.
-- Demo controls: menu (≡) → "Mode demo (MOCK)" runs the AGENTS.md §7 scenarios (rain storm,
-  verified flood, road closure, disaster signal, upstream down → stale, offline, recover, reset).
-- Android builds outside Expo Go need `GOOGLE_MAPS_ANDROID_API_KEY` in env (read by `app.config.js`).
+HTTP mode from a dev machine:
 
-Checks: `npx tsc --noEmit`, `npx expo-doctor`, `npx expo export --platform android`.
+```sh
+EXPO_PUBLIC_API_MODE=http npx expo start                                   # https://kotasiaga-int.arkk.dev/api
+EXPO_PUBLIC_API_MODE=http EXPO_PUBLIC_API_BASE_URL=http://10.0.2.2:8090/api npx expo start   # local service, Android emulator
+```
+
+Release builds accept `https://` only (`src/config.ts` `checkBaseUrl`); a plain `http://` base
+URL in a release build blocks every call instead of sending it in the clear. Dev builds may use
+`http://` for a local Layanan Integrasi.
+
+## Test account and demo flow
+
+| Mode | Account |
+|---|---|
+| MOCK | `warga.uji@example.com` (prefilled in the sign-in sheet) with any password, or "Daftar" to make another. "Masuk dengan Google (demo)" signs in the same way |
+| HTTP | Register in the app ("Belum punya akun? Daftar"; email, password min 8 characters, name) or use the KotaSiaga test account from the team's `.env` (`TEST_ACCOUNT_EMAIL`, never committed). Test data only |
+
+Demo (about 3 minutes, works in both modes):
+
+1. Open the app. In HTTP mode the home sheet asks to sign in first ("Masuk untuk melihat risiko…"),
+   because the Layanan Integrasi answers reads only for a signed-in user. Sign in.
+2. The map loads risk zones, citizen reports and disaster signals. The status strip shows
+   "Diperbarui HH:MM:SS" and a **MOCK** chip when `meta.source` is `mock`.
+3. Layers button → turn on **Destinasi wisata (JelajahLokal)** and **Kegiatan donor darah
+   (DonorKita)**. Points in Waspada/Bahaya cells get an orange/red ring.
+4. Tap a donation point: risk badge for its cell, day and hours (WIB), "12 dari 40 slot
+   tersisa", blood types needed, organizer. Free slots change while you watch (polling).
+5. "Rute": the app calls `POST /routes/safe` with `destination_id: "dnr_…"`, and the Layanan
+   Integrasi routes to its own copy of the DonorKita event. The recommended route avoids risk.
+6. Search "Gedung Sate" or "donor": results include JelajahLokal and DonorKita points.
+7. MOCK only, menu ≡ → "Mode demo": rain storm, verified flood, road closure, disaster signal,
+   upstream down, **JelajahLokal mati / DonorKita mati** (that layer shows its last copy as
+   stale), offline, recover, reset. In HTTP mode the same is done on the server with the
+   Layanan Integrasi's `POST /_mock/scenario` (admin key, see the root README).
+
+Partner down with no copy at all: the layer row reads "· Data belum tersedia" and is disabled;
+risk missing reads "Data risiko belum tersedia". Nothing crashes.
+
+## Checks
+
+```sh
+npm run typecheck        # tsc --noEmit
+npm test                 # Jest (jest-expo preset)
+npm run check            # both, as CI runs them
+npx expo export --platform android   # the release JS bundle builds
+```
+
+Jest suites (`src/**/__tests__`):
+
+| Suite | Covers |
+|---|---|
+| `api/ApiService.test.ts` | 5 s timeout (fake timers), one retry on timeout / network / 5xx, no retry on 4xx, no retry on `POST /reports`, last good answer served with `meta.stale: true`, offline signal, partner down with and without a copy, `limit=200` paging to `meta.total` (max 5 pages), `destination_id` for `dnr_`/`tour_` targets, login, refresh on 401, refused refresh ends the session, call log has no query or token |
+| `api/sanitize.test.ts` | `MonitorPoint`, `DestinationPoint`, `SafeRouteResult` (with `destination`), meta, token: unknown fields dropped, control / zero-width / bidi characters stripped, bad items dropped from lists, slot and blood type checks |
+| `api/mockBackend.test.ts` | The in-app mock speaks the Layanan Integrasi contract: points, `destination_id` routing, partner down / recover, register / login / logout, `meta.seq` advances |
+| `domain/grid.test.ts` | The app's cell grid equals the Rust one (cell ids read from a local core-service) |
+| `auth/validation.test.ts` | Sign-in and register form rules (openapi `RegisterRequest`), error messages |
+| `api/http.smoke.test.ts` | Skipped by default. Real `HttpTransport` against a running Layanan Integrasi: `KS_SMOKE_URL=http://localhost:8090/api KS_SMOKE_PASSWORD=<test password> npx jest http.smoke` |
+
+CI: the `mobile` job in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) (Gitea Actions on
+volta) runs `npm ci`, `npm run typecheck` and `npm test -- --ci`.
+
+## Build the APK (PWAM deliverable 6)
+
+`eas.json` has two APK profiles, both HTTP mode against `https://kotasiaga-int.arkk.dev/api`:
+`preview` and `production` (`android.buildType: apk`, internal distribution). App id:
+`id.kotasiaga.mobile` (`app.json`).
+
+The map is **react-native-maps**, which uses **Google Maps on Android**: a release APK needs
+`GOOGLE_MAPS_ANDROID_API_KEY` (Maps SDK for Android, restricted to package `id.kotasiaga.mobile`
+and the build's SHA-1), or the map is an empty grey grid. Expo Go does not need it. The key is
+read at build time by `app.config.js` and never committed.
+
+One-time setup (needs an Expo account):
+
+```sh
+cd mobile
+npx eas-cli@latest login
+npx eas-cli@latest init                       # links the project, writes extra.eas.projectId
+npx eas-cli@latest env:create --name GOOGLE_MAPS_ANDROID_API_KEY --value <key> \
+  --environment preview --environment production --visibility sensitive
+```
+
+Build:
+
+```sh
+npx eas-cli@latest build -p android --profile preview      # APK download link at the end
+```
+
+Local build without EAS (needs Android SDK + JDK 17): `npx expo prebuild -p android` then
+`cd android && ./gradlew assembleRelease` with the same env as the profile
+(`EXPO_PUBLIC_API_MODE=http`, `GOOGLE_MAPS_ANDROID_API_KEY=…`).
 
 ## Stack
 
 Expo SDK 58, React Native Paper (Material Design 3, scheme from seed `#0061A4`; risk colors are
 the only MD3 custom colors), MaterialCommunityIcons via `@expo/vector-icons`, react-native-maps,
 @gorhom/bottom-sheet (+ reanimated, gesture-handler, worklets), expo-auth-session,
-expo-web-browser, expo-secure-store, expo-location.
+expo-web-browser, expo-secure-store, expo-location. Tests: Jest + jest-expo.
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `src/api/ApiService.ts` | The only HTTP entry. 5 s timeout, one retry with jitter on idempotent calls, last good response per endpoint served with `meta.stale: true` on failure, one log line per call (time, service, path, status, ms) |
-| `src/api/sanitize.ts` | Validates responses against `openapi.yaml`, drops unknown fields |
-| `src/api/transport.ts` | `HttpTransport` (fetch) and `MockTransport` (in-app mock) |
-| `src/api/mock/MockBackend.ts` | Mock of the core service: randomizes inputs (weather, reports, votes, disaster signals, faults) and runs real verification, risk and routing rules. Logs its seed at start |
-| `src/api/mock/gazetteer.ts` | Test place data for Bandung (streets, districts, places, tourism and donation points) |
-| `src/state/` | Sheet history (last 5), filters, layers, gated actions that continue after sign-in, live polling |
-| `src/map/` | Map: soft risk zones + colored road stretches (Waspada/Bahaya only), neutral pins, clusters, routes |
+| `src/api/ApiService.ts` | The only HTTP entry. 5 s timeout, one retry with jitter on idempotent calls, last good response per endpoint served with `meta.stale: true` on failure, refresh token on 401, one log line per call (time, service, method, path, status, ms) |
+| `src/api/sanitize.ts` | Validates responses against the contracts, drops unknown fields, cleans partner text |
+| `src/api/transport.ts` | `HttpTransport` (fetch), `MockTransport` (in-app mock), `BlockedTransport` (http:// in a release build) |
+| `src/api/mock/MockBackend.ts` | Mock of the core service and the Layanan Integrasi: randomizes inputs (weather, reports, votes, disaster signals, faults) and runs real verification, risk and routing rules. Logs its seed at start |
+| `src/api/mock/partners.ts` | JelajahLokal / DonorKita mock data, same places as `services/partner-contracts` |
+| `src/api/mock/gazetteer.ts` | Local street and place names for Bandung (no search or geocoding endpoint exists) |
+| `src/domain/grid.ts` | Copy of the Rust 500 m grid (`c_<row>_<col>`) |
+| `src/domain/partners.ts` | Tourism category and blood type labels, event hours in WIB, slots |
+| `src/auth/` | Sign-in (email + password; Google in mock mode), form validation |
+| `src/state/` | Sheet history (last 5), filters, layers, partner points, gated actions that continue after sign-in, live polling |
+| `src/map/` | Map: soft risk zones + colored road stretches (Waspada/Bahaya only), neutral pins, clusters, partner points, routes |
 | `src/sheets/` | Every sheet content from spec §3.2 |
 | `src/components/` | Search bar, filter chips + status strip, map FABs + layers card, drawer |
 
+## Grid
+
+`CellRisk` has only an opaque-looking `cell_id`, so the app draws a cell from the same math as
+the Rust core (`services/core-service/src/risk/grid.rs`, `rules.rs`): 500 m cells from the
+south-west corner of Bandung Raya (-7.10, 107.45), 111 320 m per degree of latitude, longitude
+scaled at -6.9°, 78 × 78 cells. Checked against a local core-service: `(-6.89, 107.61)` →
+`c_46_35`, `(-6.9097, 107.6175)` → `c_42_37`, `(-6.8935, 107.599)` → `c_45_32` (also in
+`grid.test.ts`), and the live STB answered `c_46_34` for `(-6.893, 107.604)` as the app computes.
+If `rules.rs` changes, change `grid.ts` too.
+
 ## Live updates (AGENTS.md §7 mobile)
 
-- Polls `GET /changes?since=<seq>` every 5 s while the app is in the foreground and stops in the
-  background. On `meta.reset` it refetches everything.
+- Polls `GET /changes?since=<seq>` every 5 s (`EXPO_PUBLIC_POLL_SECONDS`, 5 to 10) while the app is
+  in the foreground and stops in the background (`AppState`; the app has one screen, so leaving the
+  screen means backgrounding). On `meta.reset` it refetches everything. Partner points reload every
+  6th poll and on every `risk.changed`.
+- The `/changes` cursor follows only KotaSiaga's `meta.seq`; the Layanan Integrasi lists have their
+  own `seq` and never move it.
 - Status strip: "Diperbarui HH:MM:SS", a **MOCK** chip when `meta.source === "mock"`, the stale line
   "Sebagian data mungkin tidak terbaru" when `meta.stale`, and the offline line (offline wins).
 - Updates never move the camera or close the open sheet.
@@ -60,41 +172,43 @@ expo-web-browser, expo-secure-store, expo-location.
 
 | Item | State |
 |---|---|
-| Backend | In-app mock (`MockTransport`). `HttpTransport` exists but is not used by default |
-| Google sign-in | Simulated test account unless client IDs are set; `POST /auth/sso` is answered by the mock only |
+| Google sign-in | Mock mode only (no backend has `POST /auth/sso`). HTTP mode uses email + password |
 | Photo ("Tambah foto") | Shows "Kirim foto belum tersedia di versi ini". No upload endpoint, no camera dependency |
 | Severity after sending | Selectable on the "terkirim" sheet but not sent (no update endpoint) |
-| Place search, reverse geocoding, tourism and donation layers | Local gazetteer through `ApiService` |
+| Street search, reverse geocoding | Local gazetteer through `ApiService` (tourism and donation points are real) |
 | Push notifications | Not implemented (in-app alerts list only) |
 | Follow mode with map rotation (◎ twice) | Recenters only; no heading rotation |
-| Remembered layers, recent searches, map position, first-launch flag | In memory only (no storage dependency approved). First launch is detected from the location permission state instead |
+| Remembered layers, recent searches, map position, first-launch flag | In memory only (no storage dependency approved). The session (tokens) is kept in SecureStore in HTTP mode |
 
-## Spec and contract gaps
+## Contract gaps
 
-Found while building. None of these were changed in `openapi.yaml`; each needs a human decision
-and, if it touches the contract, the change protocol in AGENTS.md §10.
+Found while building. None of these were changed in any `openapi.yaml`; each needs a human
+decision and, if it touches a contract, the change protocol in AGENTS.md §10.
 
-1. **Risk cells have no geometry.** `CellRisk` has `cell_id` (opaque) but no position, so the app
-   cannot draw zones. The app currently parses the mock's `c_<row>_<col>` ids. Proposal: add
-   `lat`, `lon` (cell center) or a polygon to `CellRisk` (additive).
-2. **`POST /auth/sso`** (Google `id_token` → our JWT) is not in `openapi.yaml` yet (decided 2026-11-22).
-3. **`DELETE /subscriptions/{id}`** is missing; spec §7.10 needs delete with undo.
-4. **Reports lack display fields**: no street/place name, no reporter level ("Warga · Pelapor
+1. **Reads need an account.** The Layanan Integrasi accepts a user JWT or a server `X-API-Key`
+   on every read, so the HTTP app cannot show the map before sign-in (spec §8 wanted browsing
+   without an account). Option: public, rate-limited reads for `/status`, `/risk`, `/reports`,
+   `/disasters`, `/changes`, `/monitor-points`, `/destination-points` (additive).
+2. **Partner point risk needs `KOTASIAGA_API_KEY`** on the Layanan Integrasi. Without it the
+   points come back with `risk_level: null` and `meta.stale: true` (seen on a local run); the
+   app then shows "Data risiko belum tersedia" for the point.
+3. **Base URL.** The app uses `https://kotasiaga-int.arkk.dev/api` (as decided for Phase 2), but
+   AGENTS.md §1 and the integration `openapi.yaml` `servers` still name `kotasiaga.arkk.dev`,
+   which currently serves the core stack. One of them must be updated.
+4. **Risk cells have no geometry.** Solved by mirroring the Rust grid (above); an additive
+   `lat`/`lon` on `CellRisk` would remove the copy.
+5. **`POST /auth/sso`** (Google `id_token` → our JWT) exists in no contract (decided 2026-11-22).
+6. **Reports lack display fields**: no street/place name, no reporter level ("Warga · Pelapor
    Aktif", spec §12.8), no "is mine" and no "my vote". The app derives place names from a local
    gazetteer and keeps own reports and votes in memory for the session.
-5. **"Dipastikan n dari 3 warga"** shows `confirm_count` against 3, but verification is by weight
+7. **"Dipastikan n dari 3 warga"** shows `confirm_count` against 3, but verification is by weight
    (sum of reputations 0.2 to 1.0 ≥ 3.0). The count and the real threshold can disagree.
-6. **500 m confirm rule** is checked only on the phone. The vote body has no location, so the server
-   cannot enforce it.
-7. **Alerts carry only risk changes.** Spec §12.10 also wants "Laporanmu sudah dipastikan (dilihat
-   86 orang)", "Bantu pastikan" requests, read/unread state and a weekly summary. None exist in the
-   contract; the weekly card uses this session's counts.
-8. **No search / places endpoint** for the mobile app (places, tourism destinations, donation points).
-   Tourism and Health data reach our core service through adapters, but nothing exposes them to the app.
-9. **No photo upload** and **no report update** (severity, description after sending).
-10. **Road stretches** need road geometry. The app clips a small local street list to the risk zones.
-11. **Disaster "Rute menghindari area ini"** (spec §7.4) has no destination; it opens search, and every
-    recommended route already avoids risk.
-12. Prototype vs spec: when a filter is on, the prototype replaces the status strip with
+8. **500 m confirm rule** is checked only on the phone. The vote body has no location.
+9. **Alerts carry only risk changes.** Spec §12.10 also wants "Laporanmu sudah dipastikan",
+   "Bantu pastikan" requests, read/unread state and a weekly summary.
+10. **No street search / geocoding endpoint.** Places other than partner points are local.
+11. **No photo upload** and **no report update** (severity, description after sending).
+12. **Road stretches** need road geometry. The app clips a small local street list to the risk zones.
+13. **Disaster "Rute menghindari area ini"** (spec §7.4) has no destination; it opens search.
+14. Prototype vs spec: when a filter is on, the prototype replaces the status strip with
     "Menampilkan N dari M"; the app does that but keeps the stale/offline line visible.
-13. App identity (Android package, iOS bundle id) is not set; needed for builds and Google OAuth clients.

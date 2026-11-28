@@ -106,7 +106,7 @@ export function AccountSheet() {
       <>
         <SheetHeader title="Akun" onClose={s.back} />
         <Button hitSlop={HIT} mode="contained" onPress={() => s.need({ type: 'alerts' }, 'melihat notifikasi')}>
-          Masuk dengan Google
+          Masuk
         </Button>
       </>
     );

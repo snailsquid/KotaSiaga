@@ -3,10 +3,10 @@ import { AccessibilityInfo, StyleSheet, View, useWindowDimensions } from 'react-
 import MapView, { Circle, Marker, Polygon, Polyline, type Region } from 'react-native-maps';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Text } from 'react-native-paper';
-import { ApiService } from '../api/ApiService';
 import type { Point } from '../api/types';
 import { config } from '../config';
 import { CATEGORIES } from '../domain/categories';
+import { RISK_LABEL } from '../domain/risk';
 import { circlePolygon, toLatLng } from '../domain/geo';
 import { spokenDistance } from '../domain/format';
 import { isActive, matchesFilter, placeLabel, useStore } from '../state/AppStore';
@@ -281,31 +281,33 @@ export function KsMap({ sheetHalfPx }: { sheetHalfPx: number }) {
 
       {/* Optional layers: tourism destinations and blood-donation points (default off, spec §12.12) */}
       {layers.tourism
-        ? ApiService.placesOfKind('tourism').map((p) => (
+        ? s.points.monitor.map((p) => (
             <PointMarker
               key={p.id}
               lat={p.lat}
               lon={p.lon}
               icon="camera-outline"
-              label={`Destinasi wisata ${p.name}`}
+              risk={p.risk_level}
+              label={`Destinasi wisata ${p.name}${p.risk_level ? `, risiko ${RISK_LABEL[p.risk_level]}` : ''}`}
               onPress={() => {
                 markOverlay();
-                s.openPlace({ ...p, kind: 'tourism' });
+                s.openPlace({ id: p.id, kind: 'tourism', name: p.name, lat: p.lat, lon: p.lon });
               }}
             />
           ))
         : null}
       {layers.donor
-        ? ApiService.placesOfKind('donor').map((p) => (
+        ? s.points.destination.map((p) => (
             <PointMarker
               key={p.id}
               lat={p.lat}
               lon={p.lon}
               icon="water"
-              label={`Lokasi donor darah ${p.name}`}
+              risk={p.risk_level}
+              label={`Kegiatan donor darah ${p.name}${p.risk_level ? `, risiko ${RISK_LABEL[p.risk_level]}` : ''}`}
               onPress={() => {
                 markOverlay();
-                s.openPlace({ ...p, kind: 'donor' });
+                s.openPlace({ id: p.id, kind: 'donor', name: p.name, address: p.address ?? undefined, lat: p.lat, lon: p.lon });
               }}
             />
           ))
