@@ -19,7 +19,7 @@ info:
     `POST /_mock/scenario`, partner examples in JelajahLokal / DonorKita's real formats.
 
     The KotaSiaga mobile app does not call this API directly: it goes through the off-STB
-    Layanan Integrasi at `https://kotasiaga.arkk.dev/api` (see README.txt), which combines this
+    Layanan Integrasi at `https://kotasiaga-int.arkk.dev/api` (see README.txt), which combines this
     API with JelajahLokal and DonorKita.
 
     Auth: other groups send their own revocable group key in `X-API-Key` (ask the KotaSiaga
