@@ -301,6 +301,19 @@ describe('auth', () => {
     await expect(api.subscriptions()).rejects.toMatchObject({ code: 'upstream_unavailable' });
   });
 
+  it('a read that lands after a sign-out is not cached for the next user', async () => {
+    let release: () => void = () => undefined;
+    const slow: Handler = () => new Promise((r) => (release = () => r({ status: 200, body: { data: [], meta: meta() } })));
+    const { api } = make([slow, fail(503, 'upstream_unavailable'), fail(503, 'upstream_unavailable')], { timeoutMs: 1000 });
+    api.setSession({ access_token: 'a1' });
+    const p = api.subscriptions();
+    await new Promise((r) => setTimeout(r, 0));
+    api.setSession({ access_token: 'b1' });
+    release();
+    await p;
+    await expect(api.subscriptions()).rejects.toMatchObject({ code: 'upstream_unavailable' });
+  });
+
   it('wrong password is invalid_credentials', async () => {
     const { api } = make([fail(401, 'invalid_credentials')]);
     await expect(api.login({ email: 'a@b.co', password: 'bad' })).rejects.toMatchObject({ code: 'invalid_credentials' });

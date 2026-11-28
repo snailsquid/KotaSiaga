@@ -243,6 +243,7 @@ export class ApiServiceImpl {
   ): Promise<Result<T, M>> {
     const key = path + JSON.stringify(query ?? {});
     const parseMeta = (opts.meta ?? S.meta) as (m: any) => M;
+    const sessionAtStart = this.session?.access_token;
     try {
       const res = await this.send({ method: 'GET', path, query }, opts.auth ?? true);
       let value: Result<T, M>;
@@ -251,6 +252,7 @@ export class ApiServiceImpl {
       } catch (e) {
         throw new ApiError('contract', String((e as Error).message));
       }
+      if (this.session?.access_token !== sessionAtStart) return value;
       this.cache.delete(key);
       this.cache.set(key, { at: Date.now(), value });
       if (this.cache.size > 200) this.cache.delete(this.cache.keys().next().value!);
