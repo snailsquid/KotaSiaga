@@ -68,6 +68,19 @@ export function HomeSheet() {
     .sort((a, b) => distanceM(s.focus, a) - distanceM(s.focus, b))
     .slice(0, 3);
 
+  if (s.data.needsSignIn) {
+    return (
+      <View style={{ gap: 8 }}>
+        <Muted variant="labelMedium">{area}</Muted>
+        <Text variant="titleMedium">Masuk untuk melihat risiko, laporan, destinasi wisata, dan kegiatan donor darah</Text>
+        <Muted>Data risiko belum tersedia sebelum kamu masuk.</Muted>
+        <Button hitSlop={HIT} mode="contained" style={{ alignSelf: 'flex-start' }} onPress={() => s.go({ view: 'signin', reason: 'melihat peta risiko', pending: { type: 'browse' } })}>
+          Masuk
+        </Button>
+      </View>
+    );
+  }
+
   return (
     <>
       {target ? <VerifyCard r={target} /> : null}

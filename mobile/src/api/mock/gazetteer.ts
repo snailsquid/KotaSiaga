@@ -1,8 +1,3 @@
-// Mock place data for Bandung. Test data only, approximate coordinates.
-// No contract endpoint exists yet for place search, reverse geocoding, tourism points or
-// blood-donation points on the mobile side (see README "Spec gaps"). Everything that reads
-// this file goes through ApiService so it can be swapped for real endpoints later.
-
 import type { Point } from '../types';
 import { distToSegmentM, distanceM } from '../../domain/geo';
 
@@ -48,21 +43,13 @@ const DISTRICTS: { name: string; lat: number; lon: number }[] = [
   { name: 'Sukasari', lat: -6.868, lon: 107.585 },
 ];
 
-export type PlaceKind = 'place' | 'tourism' | 'donor';
-
 export interface PlaceEntry {
   id: string;
-  kind: PlaceKind;
+  kind: 'place';
   name: string;
   address: string;
   lat: number;
   lon: number;
-  /** Tourism category (JelajahLokal feed shape: id, name, category, lat, lon). */
-  category?: string;
-  /** Blood-donation point fields (TitikTujuan: opens_at, closes_at). Free slots are mock-only. */
-  opens_at?: string;
-  closes_at?: string;
-  free_slots?: number;
 }
 
 export const PLACES: PlaceEntry[] = [
@@ -72,17 +59,6 @@ export const PLACES: PlaceEntry[] = [
   { id: 'pl_alun', kind: 'place', name: 'Alun-alun Bandung', address: 'Jl. Asia Afrika', lat: -6.9217, lon: 107.6071 },
   { id: 'pl_rshs', kind: 'place', name: 'RS Hasan Sadikin', address: 'Jl. Pasteur No. 38', lat: -6.8960, lon: 107.5985 },
   { id: 'pl_unpad', kind: 'place', name: 'Unpad Dipatiukur', address: 'Jl. Dipatiukur No. 35', lat: -6.8935, lon: 107.6170 },
-  // Tourism (mock of JelajahLokal /feed/destinations)
-  { id: 'dst_sate', kind: 'tourism', name: 'Gedung Sate', address: 'Jl. Diponegoro No. 22', lat: -6.9025, lon: 107.6188, category: 'Sejarah' },
-  { id: 'dst_braga', kind: 'tourism', name: 'Jalan Braga', address: 'Jl. Braga', lat: -6.9175, lon: 107.6095, category: 'Kuliner dan belanja' },
-  { id: 'dst_tahura', kind: 'tourism', name: 'Tahura Djuanda', address: 'Jl. Ir. H. Juanda No. 99', lat: -6.8566, lon: 107.6326, category: 'Alam' },
-  { id: 'dst_udjo', kind: 'tourism', name: 'Saung Angklung Udjo', address: 'Jl. Padasuka No. 118', lat: -6.8980, lon: 107.6550, category: 'Budaya' },
-  { id: 'dst_zoo', kind: 'tourism', name: 'Bandung Zoo', address: 'Jl. Tamansari No. 6', lat: -6.8897, lon: 107.6074, category: 'Keluarga' },
-  { id: 'dst_babakan', kind: 'tourism', name: 'Babakan Siliwangi', address: 'Jl. Siliwangi', lat: -6.8850, lon: 107.6070, category: 'Alam' },
-  // Blood donation (mock of DonorKita events / UDD locations)
-  { id: 'dnr_pmi', kind: 'donor', name: 'PMI Kota Bandung', address: 'Jl. Aceh No. 79', lat: -6.9103, lon: 107.6143, opens_at: '08:00', closes_at: '20:00', free_slots: 14 },
-  { id: 'dnr_pusdai', kind: 'donor', name: 'Donor darah Pusdai', address: 'Jl. Diponegoro No. 63', lat: -6.9006, lon: 107.6267, opens_at: '09:00', closes_at: '14:00', free_slots: 6 },
-  { id: 'dnr_itb', kind: 'donor', name: 'Donor darah Salman ITB', address: 'Jl. Ganesha No. 7', lat: -6.8935, lon: 107.6115, opens_at: '10:00', closes_at: '15:00', free_slots: 9 },
 ];
 
 /** Nearest street name within 250 m, else null. */

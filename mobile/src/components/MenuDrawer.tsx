@@ -7,16 +7,18 @@ import type { MockScenario } from '../api/types';
 import { useStore } from '../state/AppStore';
 import { theme } from '../theme/theme';
 
-const SCENARIOS: { name: MockScenario | 'offline'; label: string }[] = [
-  { name: 'rain_storm', label: 'Hujan badai di dekatku' },
-  { name: 'flood_verified', label: 'Banjir terverifikasi' },
-  { name: 'road_closure', label: 'Jalan ditutup' },
-  { name: 'event_crowd', label: 'Keramaian' },
-  { name: 'disaster_signal', label: 'Sinyal bencana' },
-  { name: 'upstream_down', label: 'Sumber data mati (stale)' },
-  { name: 'offline', label: 'Tidak ada koneksi (aktif/nonaktif)' },
-  { name: 'recover', label: 'Pulihkan' },
-  { name: 'reset', label: 'Reset data demo' },
+const SCENARIOS: { key: string; name: MockScenario | 'offline'; label: string; upstream?: 'tourism' | 'health' }[] = [
+  { key: 'rain_storm', name: 'rain_storm', label: 'Hujan badai di dekatku' },
+  { key: 'flood_verified', name: 'flood_verified', label: 'Banjir terverifikasi' },
+  { key: 'road_closure', name: 'road_closure', label: 'Jalan ditutup' },
+  { key: 'event_crowd', name: 'event_crowd', label: 'Keramaian' },
+  { key: 'disaster_signal', name: 'disaster_signal', label: 'Sinyal bencana' },
+  { key: 'upstream_down', name: 'upstream_down', label: 'Sumber data mati (stale)' },
+  { key: 'tourism_down', name: 'upstream_down', upstream: 'tourism', label: 'JelajahLokal mati (stale)' },
+  { key: 'health_down', name: 'upstream_down', upstream: 'health', label: 'DonorKita mati (stale)' },
+  { key: 'offline', name: 'offline', label: 'Tidak ada koneksi (aktif/nonaktif)' },
+  { key: 'recover', name: 'recover', label: 'Pulihkan' },
+  { key: 'reset', name: 'reset', label: 'Reset data demo' },
 ];
 
 /** Side drawer from ≡ (spec §3.4). Overlays the map, closes on tap outside. */
@@ -60,11 +62,11 @@ export function MenuDrawer({ open, onClose }: { open: boolean; onClose: () => vo
               </Text>
               {SCENARIOS.map((sc) => (
                 <Drawer.Item
-                  key={sc.name}
+                  key={sc.key}
                   icon="play-circle-outline"
                   label={sc.label}
                   onPress={pick(() => {
-                    ApiService.mockScenario(sc.name, s.me ?? undefined)
+                    ApiService.mockScenario(sc.name, s.me ?? undefined, sc.upstream)
                       .then(() => {
                         s.showToast(`Skenario: ${sc.label}`);
                         s.refreshAll();

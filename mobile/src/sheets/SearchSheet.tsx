@@ -5,6 +5,7 @@ import { ApiService, type PlaceEntry } from '../api/ApiService';
 import { CATEGORIES } from '../domain/categories';
 import { distanceM } from '../domain/geo';
 import { formatDistance } from '../domain/format';
+import { slotsLabel, tourismCategory } from '../domain/partners';
 import { isActive, placeLabel, reportTitle, useStore } from '../state/AppStore';
 import type { PlaceRef, SheetEntry } from '../state/types';
 import { Muted, Row, SectionLabel, statusShort } from './common';
@@ -45,6 +46,7 @@ export function SearchSheet({ query }: { query: string }) {
   };
 
   const toRef = (p: PlaceEntry): PlaceRef => ({ ...p, kind: p.kind });
+  type Hit = { ref: PlaceRef; icon: string; subtitle: string };
   const dist = (p: { lat: number; lon: number }) => formatDistance(distanceM(from, p));
 
   const reports = s.data.reports
@@ -107,12 +109,23 @@ export function SearchSheet({ query }: { query: string }) {
   }
 
   const places = ApiService.searchPlaces(q, from);
-  const groups: { title: string; items: PlaceEntry[] }[] = [
-    { title: 'Destinasi wisata', items: places.filter((p) => p.kind === 'tourism') },
-    { title: 'Lokasi donor darah', items: places.filter((p) => p.kind === 'donor') },
-    { title: 'Tempat', items: places.filter((p) => p.kind === 'place') },
+  const near = <T extends { lat: number; lon: number }>(xs: T[]) => [...xs].sort((a, b) => distanceM(from, a) - distanceM(from, b));
+  const tours: Hit[] = near(s.points.monitor.filter((p) => p.name.toLowerCase().includes(q) || tourismCategory(p.category).toLowerCase().includes(q))).map((p) => ({
+    ref: { id: p.id, kind: 'tourism', name: p.name, lat: p.lat, lon: p.lon },
+    icon: KIND_ICON.tourism,
+    subtitle: `${tourismCategory(p.category)} · ${dist(p)}`,
+  }));
+  const events: Hit[] = near(s.points.destination.filter((p) => p.name.toLowerCase().includes(q) || (p.address ?? '').toLowerCase().includes(q) || 'donor darah'.includes(q))).map((p) => ({
+    ref: { id: p.id, kind: 'donor', name: p.name, address: p.address ?? undefined, lat: p.lat, lon: p.lon },
+    icon: KIND_ICON.donor,
+    subtitle: [slotsLabel(p), dist(p)].filter(Boolean).join(' · '),
+  }));
+  const groups: { title: string; items: Hit[] }[] = [
+    { title: 'Destinasi wisata', items: tours },
+    { title: 'Kegiatan donor darah', items: events },
+    { title: 'Tempat', items: places.map((p) => ({ ref: toRef(p), icon: KIND_ICON.place, subtitle: `${p.address} · ${dist(p)}` })) },
   ];
-  const nothing = reports.length === 0 && places.length === 0;
+  const nothing = reports.length === 0 && groups.every((g) => g.items.length === 0);
 
   return (
     <>
@@ -130,8 +143,8 @@ export function SearchSheet({ query }: { query: string }) {
         .map((g) => (
           <View key={g.title}>
             <SectionLabel>{g.title}</SectionLabel>
-            {g.items.map((p) => (
-              <Row key={p.id} icon={KIND_ICON[p.kind]} title={p.name} subtitle={`${p.address} · ${dist(p)}`} onPress={() => pickPlace(toRef(p))} />
+            {g.items.map((h) => (
+              <Row key={h.ref.id} icon={h.icon} title={h.ref.name} subtitle={h.subtitle} onPress={() => pickPlace(h.ref)} />
             ))}
           </View>
         ))}

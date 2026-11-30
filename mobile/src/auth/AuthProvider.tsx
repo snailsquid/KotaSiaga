@@ -1,12 +1,9 @@
-// Google SSO via expo-auth-session (decided 2026-11-22). The Google id_token is exchanged for our
-// own JWT through the proposed POST /auth/sso (not in openapi.yaml yet, see README).
-// Without Google client IDs in env, sign-in is simulated with a test account so the UI can be built.
-
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import * as WebBrowser from 'expo-web-browser';
 import * as SecureStore from 'expo-secure-store';
 import * as Google from 'expo-auth-session/providers/google';
-import { ApiService } from '../api/ApiService';
+import { ApiError, ApiService, type Session } from '../api/ApiService';
+import { authErrorMessage } from './validation';
 import { config, googleConfigured } from '../config';
 
 WebBrowser.maybeCompleteAuthSession();
@@ -20,8 +17,10 @@ export interface AppUser {
 interface AuthValue {
   user: AppUser | null;
   signedIn: boolean;
-  /** Resolves true when signed in, false when cancelled or failed. */
   signIn: () => Promise<boolean>;
+  signInWithPassword: (email: string, password: string) => Promise<string | null>;
+  register: (email: string, password: string, displayName: string) => Promise<string | null>;
+  googleAvailable: boolean;
   signOut: () => Promise<void>;
   /** Call when the backend says the session is no longer valid (401). */
   sessionEnded: () => void;
@@ -68,17 +67,65 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // Persist only against a real backend; the in-app mock forgets tokens on reload.
   const persist = !ApiService.isMock;
 
+  const userRef = useRef(user);
+  userRef.current = user;
+  const save = useCallback(
+    (session: Session, u: AppUser) => {
+      if (persist) SecureStore.setItemAsync(STORE_KEY, JSON.stringify({ session, user: u })).catch(() => undefined);
+    },
+    [persist],
+  );
+
   useEffect(() => {
     if (!persist) return;
     SecureStore.getItemAsync(STORE_KEY)
       .then((raw) => {
         if (!raw) return;
-        const s = JSON.parse(raw) as { token: string; user: AppUser };
-        ApiService.setToken(s.token);
+        const s = JSON.parse(raw) as { session?: Session; user: AppUser };
+        if (!s.session?.access_token) return;
+        ApiService.setSession(s.session);
         setUser(s.user);
       })
       .catch(() => undefined);
   }, [persist]);
+
+  useEffect(
+    () =>
+      ApiService.onSession((session) => {
+        if (!session) {
+          setUser(null);
+          if (persist) SecureStore.deleteItemAsync(STORE_KEY).catch(() => undefined);
+        } else if (userRef.current) save(session, userRef.current);
+      }) as () => void,
+    [persist, save],
+  );
+
+  const signInWithPassword = useCallback(
+    async (email: string, password: string) => {
+      try {
+        const t = await ApiService.login({ email: email.trim().toLowerCase(), password });
+        const u: AppUser = { name: t.user?.display_name || 'Warga', email: t.user?.email ?? email.trim() };
+        setUser(u);
+        save({ access_token: t.access_token, refresh_token: t.refresh_token }, u);
+        return null;
+      } catch (e) {
+        return authErrorMessage(e instanceof ApiError ? e.code : undefined);
+      }
+    },
+    [save],
+  );
+
+  const register = useCallback(
+    async (email: string, password: string, displayName: string) => {
+      try {
+        await ApiService.register({ email: email.trim().toLowerCase(), password, display_name: displayName.trim() });
+      } catch (e) {
+        return authErrorMessage(e instanceof ApiError ? e.code : undefined);
+      }
+      return signInWithPassword(email, password);
+    },
+    [signInWithPassword],
+  );
 
   const signIn = useCallback(async () => {
     try {
@@ -96,25 +143,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         profile = { name: 'Warga Uji', email: 'warga.uji@example.com' };
       }
       const token = await ApiService.authSso(idToken);
-      ApiService.setToken(token.access_token);
+      const session = { access_token: token.access_token, refresh_token: token.refresh_token };
+      ApiService.setSession(session);
       const u = profile ?? { name: 'Warga', email: '' };
       setUser(u);
-      if (persist) await SecureStore.setItemAsync(STORE_KEY, JSON.stringify({ token: token.access_token, user: u }));
+      save(session, u);
       return true;
     } catch {
       return false;
     }
-  }, [persist]);
+  }, [save]);
 
   const clear = useCallback(() => {
-    ApiService.setToken(null);
+    ApiService.setSession(null);
     setUser(null);
     if (persist) SecureStore.deleteItemAsync(STORE_KEY).catch(() => undefined);
   }, [persist]);
 
+  const signOut = useCallback(async () => {
+    await ApiService.logout();
+    clear();
+  }, [clear]);
+
   const value = useMemo<AuthValue>(
-    () => ({ user, signedIn: !!user, signIn, signOut: async () => clear(), sessionEnded: clear }),
-    [user, signIn, clear],
+    () => ({ user, signedIn: !!user, signIn, signInWithPassword, register, googleAvailable: ApiService.isMock, signOut, sessionEnded: clear }),
+    [user, signIn, signInWithPassword, register, signOut, clear],
   );
 
   const onReady = useCallback((p: PromptFn) => {
