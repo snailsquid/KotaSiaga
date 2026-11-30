@@ -36,6 +36,12 @@
           "locationWhenInUsePermission": "KotaSiaga memakai lokasimu untuk menunjukkan risiko di sekitarmu."
         }
       ]
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "637cfe2f-a34a-48d9-bfd5-d2af92eadd58"
+      }
+    },
+    "owner": "ark.hex"
   }
 }
