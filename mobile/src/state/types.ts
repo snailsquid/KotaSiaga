@@ -9,10 +9,6 @@ export interface PlaceRef {
   address?: string;
   lat: number;
   lon: number;
-  category?: string;
-  opens_at?: string;
-  closes_at?: string;
-  free_slots?: number;
 }
 
 /** Actions that need an account (spec §8.1). They continue by themselves after sign-in. */
@@ -21,7 +17,8 @@ export type PendingAction =
   | { type: 'submit'; cat: ReportCategory; at: Point }
   | { type: 'watch'; center: Point; name?: string }
   | { type: 'alerts' }
-  | { type: 'subscriptions' };
+  | { type: 'subscriptions' }
+  | { type: 'browse' };
 
 export type SheetView =
   | { view: 'home' }

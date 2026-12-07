@@ -31,18 +31,26 @@ function qs(query?: TransportRequest['query']): string {
   return parts.length ? `?${parts.join('&')}` : '';
 }
 
-/** Real HTTP. Not used while the backend is stubbed (EXPO_PUBLIC_API_MODE defaults to `mock`). */
+export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal }) => Promise<{
+  status: number;
+  text(): Promise<string>;
+  headers: { get(name: string): string | null };
+}>;
+
 export class HttpTransport implements Transport {
-  readonly name = 'kotasiaga';
-  constructor(private baseUrl: string) {}
+  readonly name = 'kotasiaga-int';
+  constructor(
+    private baseUrl: string,
+    private fetchImpl: FetchLike = (url, init) => fetch(url, init),
+  ) {}
 
   async send(req: TransportRequest): Promise<TransportResponse> {
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (req.body !== undefined) headers['Content-Type'] = 'application/json';
     if (req.token) headers.Authorization = `Bearer ${req.token}`;
-    let res: Response;
+    let res: Awaited<ReturnType<FetchLike>>;
     try {
-      res = await fetch(this.baseUrl + req.path + qs(req.query), {
+      res = await this.fetchImpl(this.baseUrl + req.path + qs(req.query), {
         method: req.method,
         headers,
         body: req.body === undefined ? undefined : JSON.stringify(req.body),
@@ -68,9 +76,16 @@ export class MockTransport implements Transport {
   readonly name = 'kotasiaga-mock';
   /** Demo switch: pretend the phone is offline. */
   offline = false;
-  constructor(readonly backend: MockBackend) {}
+  constructor(
+    readonly backend: MockBackend,
+    private autoStart = false,
+  ) {}
 
   async send(req: TransportRequest): Promise<TransportResponse> {
+    if (this.autoStart) {
+      this.autoStart = false;
+      this.backend.start();
+    }
     await new Promise((r) => setTimeout(r, 80 + Math.random() * 180));
     if (req.signal?.aborted) throw new NetworkError('aborted');
     if (this.offline) throw new NetworkError('offline');
@@ -83,9 +98,20 @@ export class MockTransport implements Transport {
   }
 }
 
+export class BlockedTransport implements Transport {
+  readonly name = 'kotasiaga-int-blocked';
+  async send(): Promise<TransportResponse> {
+    throw new NetworkError('EXPO_PUBLIC_API_BASE_URL must be https:// in a release build');
+  }
+}
+
 export function makeTransport(): Transport {
-  if (config.apiMode === 'http' && config.apiBaseUrl) return new HttpTransport(config.apiBaseUrl.replace(/\/$/, ''));
-  const backend = new MockBackend(config.mockSeed);
-  backend.start();
-  return new MockTransport(backend);
+  if (config.apiMode === 'http') {
+    if (!config.apiBaseUrl) {
+      console.warn('[api] EXPO_PUBLIC_API_BASE_URL is not https://; release builds refuse plain HTTP');
+      return new BlockedTransport();
+    }
+    return new HttpTransport(config.apiBaseUrl);
+  }
+  return new MockTransport(new MockBackend(config.mockSeed), true);
 }

@@ -34,6 +34,23 @@ jobs:
       - run: npx -y @redocly/cli@1.34.5 lint openapi.yaml
       - run: npx -y @redocly/cli@1.34.5 lint services/integration-service/openapi.yaml
 
+  # Mobile app (PWAM deliverable 5): TypeScript check and Jest. No secrets needed.
+  mobile:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test -- --ci
+
   # Builds on every push so buildx, the registry cache and the runner are exercised before
   # merge. Only master logs in to GHCR, pushes and writes the cache; other refs build only.
   image:

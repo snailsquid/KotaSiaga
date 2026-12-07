@@ -57,5 +57,3 @@ export function parseBbox(s: string): Bbox | null {
   const [minLon, minLat, maxLon, maxLat] = parts;
   return { minLon, minLat, maxLon, maxLat };
 }
-
-export const toLatLng = (p: Point) => ({ latitude: p.lat, longitude: p.lon });
