@@ -154,7 +154,8 @@ endpoint. They were captured from the local stack and each one passed the schema
 
 1. **Group API key.** Each group gets its own key so it can be revoked alone. Ask the KotaSiaga
    team: open a GitHub Issue in this repo titled `API key request: <group name>`, or contact
-   `<KotaSiaga contact: name, WhatsApp/LINE, email>`. Say your group name, class and theme. The
+   KotaSiaga (k02-2 bintang 1 hati): Arkandhiya Ibrahim Dewantara (18224052,
+   `18224052@std.stei.itb.ac.id`) or Muhammad Rafi' Abdurrahman (18224004, `18224004@std.stei.itb.ac.id`). Say your group name, class and theme. The
    key is sent privately, never in an issue or a chat group. Send it as `X-API-Key: <key>`.
 2. **Test account** (Tugas Besar: "satu akun uji"): email `penguji@kotasiaga.test`, display name
    *Akun Uji KotaSiaga*. Its password is sent together with your API key. It lives only in the
@@ -183,7 +184,7 @@ Cloudflare 1033, so both run on mocks in the partners' exact formats until they 
 | Rate limit | 20 r/s per IP at our gateway; please keep 5 r/s or less and cache routes 60 s | Their gateway: 10 r/s (burst 20). We call once every 5 min (`PARTNER_REFRESH_SECONDS`) |
 | When the other side is down | Use your cache. We answer `503 upstream_unavailable` with `Retry-After` only if OSRM is down and no cached route exists | We keep the last good list (`meta.stale: true`). With no data, `/destination-points` answers `503` with a clear message. The rest of the API is unaffected |
 | Status | Contract final (v1.1.0) | CONFIRMED from their source. Tunnel down on 2026-11-28 (Cloudflare 1033); a mock in their exact format runs meanwhile (`MOCK_UPSTREAM_HEALTH`) |
-| Contact | Reza Nashwan Faizi (18224008), [`rnfaizi/DonorKita`](https://github.com/rnfaizi/DonorKita) | GitHub Issues in this repo |
+| Contact | Reza Nashwan Faizi (18224008, `18224008@std.stei.itb.ac.id`), [`rnfaizi/DonorKita`](https://github.com/rnfaizi/DonorKita) | GitHub Issues in this repo |
 
 Open mismatch: our DDD paper says Health provides "fasilitas kesehatan dan jam buka". DonorKita
 actually exposes donation events, stock and request counts, so the adapter maps donation events to
@@ -199,7 +200,7 @@ actually exposes donation events, stock and request counts, so the adapter maps 
 | Rate limit | 20 r/s per IP at our gateway; please cache `/status` 60 s and `/weather` 10 min | Their gateway: 10 r/s (burst 20). Once every 5 min (their feed's agreed cache TTL) |
 | When the other side is down | Use your cache, show "Data risiko belum tersedia" | Last good list with `meta.stale: true`, or `503` on `/monitor-points` only |
 | Status | Contract final (v1.1.0) | CONFIRMED from their source. Tunnel down on 2026-11-28 (530 / Cloudflare 1033); a mock in their exact format (12 Bandung destinations, one unpublished at a time, changing every 30 s) runs meanwhile (`MOCK_UPSTREAM_TOURISM`) |
-| Contact | Firanti Naulia Fasya (18224119), Rachel Elnora Mannuelle S (18224125), [`elnoraam/jelajah-lokal`](https://github.com/elnoraam/jelajah-lokal) | GitHub Issues in this repo |
+| Contact | Firanti Naulia Fasya (18224119, `18224119@std.stei.itb.ac.id`), Rachel Elnora Mannuelle S (18224125, `18224125@std.stei.itb.ac.id`), [`elnoraam/jelajah-lokal`](https://github.com/elnoraam/jelajah-lokal) | GitHub Issues in this repo |
 
 ### Public APIs (no key)
 
@@ -358,8 +359,10 @@ remove any stale `-wal`/`-shm` files next to it.
 
 ## Deploy
 
-CI (`.github/workflows/ci.yml`) runs on Gitea Actions on volta. It tests and builds the
-`linux/amd64` images on every pushed branch. On `master` it also pushes them to `ghcr.io/snailsquid`
+CI (`.github/workflows/ci.yml`) runs on Gitea Actions on volta. On every pushed branch it tests and
+builds the three STB images (`kotasiaga-core`, `kotasiaga-identity`, `kotasiaga-gateway`) as
+multi-arch (`linux/amd64,linux/arm64`, cross-compiled without QEMU) and `kotasiaga-integration` as
+`linux/amd64`. On `master` it also pushes them to `ghcr.io/snailsquid`
 and triggers Coolify, which runs `docker-compose.yml` (no `build:` keys: the deploy host only
 pulls). The STB runs the same `docker-compose.yml` with `COMPOSE_PROFILES=tunnel` and
 `TUNNEL_TOKEN`, which starts the `cloudflared` container for `2bintang1hati.stei.site`.
@@ -386,7 +389,10 @@ docker compose pull && docker compose up -d
 curl http://127.0.0.1:8080/api/health
 ```
 
-ARM STB: not supported until CI builds `linux/arm64` images again (GHCR has amd64 only).
+ARM STB: supported — the three STB images (`kotasiaga-core`, `kotasiaga-identity`,
+`kotasiaga-gateway`) are published as multi-arch (`linux/amd64,linux/arm64`) under the same tag, so
+x86 and ARM STB hosts run the same `docker-compose.yml` (`kotasiaga-integration` stays `linux/amd64`
+off-STB).
 
 **Secrets.** Both services refuse to start when `JWT_SECRET`, `ADMIN_API_KEY`, an `API_KEYS` entry or
 `TEST_ACCOUNT_PASSWORD` is still a `.env.example` placeholder (`CHANGE_ME...`), or when two groups
