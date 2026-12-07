@@ -1,10 +1,11 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Animated, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
-import { Divider, Drawer, Text } from 'react-native-paper';
+import { Divider, Drawer, Switch, Text } from 'react-native-paper';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ApiService } from '../api/ApiService';
 import type { MockScenario } from '../api/types';
 import { useStore } from '../state/AppStore';
+import type { SheetEntry } from '../state/types';
 import { theme } from '../theme/theme';
 
 const SCENARIOS: { key: string; name: MockScenario | 'offline'; label: string; upstream?: 'tourism' | 'health' }[] = [
@@ -24,12 +25,14 @@ const SCENARIOS: { key: string; name: MockScenario | 'offline'; label: string; u
 /** Side drawer from ≡ (spec §3.4). Overlays the map, closes on tap outside. */
 export function MenuDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
   const s = useStore();
+  const [osrm, setOsrm] = useState(ApiService.mockOsrm);
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const w = Math.min(320, width - 56);
   const x = useRef(new Animated.Value(-w)).current;
 
   useEffect(() => {
+    if (open) setOsrm(ApiService.mockOsrm);
     AccessibilityInfo.isReduceMotionEnabled().then((reduce) => {
       Animated.timing(x, { toValue: open ? 0 : -w, duration: reduce ? 0 : 220, useNativeDriver: true }).start();
     });
@@ -40,6 +43,18 @@ export function MenuDrawer({ open, onClose }: { open: boolean; onClose: () => vo
   const pick = (fn: () => void) => () => {
     onClose();
     fn();
+  };
+
+  const toggleOsrm = (next: boolean) => {
+    ApiService.setMockOsrm(next);
+    setOsrm(next);
+    const cur = s.nav.current;
+    if (cur.view === 'route' || cur.view === 'route_detail') {
+      if (cur.view === 'route') s.dispatch({ type: 'patch', patch: { selected: undefined } as Partial<SheetEntry> });
+      const origin = cur.origin ?? s.me ?? s.focus;
+      s.loadRoutes(origin, cur.dest);
+    }
+    s.showToast(next ? 'Rute jalan asli (OSRM) aktif' : 'Rute jalan asli (OSRM) nonaktif');
   };
 
   return (
@@ -60,6 +75,23 @@ export function MenuDrawer({ open, onClose }: { open: boolean; onClose: () => vo
               <Text variant="titleSmall" style={styles.title}>
                 Mode demo (MOCK)
               </Text>
+              <Pressable
+                style={styles.switchRow}
+                onPress={() => toggleOsrm(!osrm)}
+                accessibilityRole="switch"
+                accessibilityState={{ checked: osrm }}
+                accessibilityLabel="Rute ikuti jalan asli (OSRM)"
+              >
+                <View style={{ flex: 1 }}>
+                  <Text variant="bodyMedium">Rute ikuti jalan asli (OSRM)</Text>
+                  <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+                    {osrm ? 'Pakai jalan asli, risiko tetap mock' : 'Garis rute simulasi (offline)'}
+                  </Text>
+                </View>
+                <View pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+                  <Switch value={osrm} onValueChange={toggleOsrm} />
+                </View>
+              </Pressable>
               {SCENARIOS.map((sc) => (
                 <Drawer.Item
                   key={sc.key}
@@ -95,4 +127,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
   },
   title: { paddingHorizontal: 16, paddingVertical: 16, color: theme.colors.onSurfaceVariant },
+  switchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+  },
 });

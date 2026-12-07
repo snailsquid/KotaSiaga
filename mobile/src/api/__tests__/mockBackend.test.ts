@@ -1,7 +1,7 @@
 import { ApiServiceImpl } from '../ApiService';
 import { BOUNDS, MockBackend } from '../mock/MockBackend';
 import { inBbox } from '../../domain/geo';
-import { MockTransport } from '../transport';
+import { HttpTransport, MockTransport } from '../transport';
 
 let backend: MockBackend;
 let api: ApiServiceImpl;
@@ -81,4 +81,126 @@ it('meta.seq moves as the generator ticks (AGENTS.md §11: two calls show a diff
   const b = await api.changes(a.meta.seq);
   expect(b.meta.seq).toBeGreaterThan(a.meta.seq);
   expect(b.data.length).toBeGreaterThan(0);
+});
+
+it('mockOsrm toggle uses OSRM road geometry, validates URL, caches, and ranks alternatives by risk', async () => {
+  const dest = { lat: -6.9097, lon: 107.6175 };
+  const routeA = [
+    [107.604, -6.893],
+    [107.608, -6.896],
+    [107.612, -6.901],
+    [107.6175, -6.9097],
+  ];
+  const routeB = [
+    [107.604, -6.893],
+    [107.601, -6.902],
+    [107.61, -6.912],
+    [107.6175, -6.9097],
+  ];
+  const osrmFetch = jest.fn(async (_url: string) => ({
+    ok: true,
+    json: async () => ({
+      code: 'Ok',
+      routes: [
+        { distance: 2450, duration: 320, geometry: { type: 'LineString', coordinates: routeA } },
+        { distance: 2600, duration: 360, geometry: { type: 'LineString', coordinates: routeB } },
+      ],
+    }),
+  }));
+  const osrmBackend = new MockBackend(42, osrmFetch);
+  const osrmApi = new ApiServiceImpl(new MockTransport(osrmBackend), { log: () => undefined, retryDelayMs: () => 0 });
+
+  expect(osrmApi.mockOsrm).toBe(false);
+  await osrmApi.safeRoute(ME, dest);
+  expect(osrmFetch).not.toHaveBeenCalled();
+
+  osrmApi.setMockOsrm(true);
+  expect(osrmApi.mockOsrm).toBe(true);
+  osrmBackend.runScenario('flood_verified', -6.896, 107.608);
+  const real = await osrmApi.safeRoute(ME, dest);
+  expect(osrmFetch).toHaveBeenCalledTimes(1);
+  expect(osrmFetch.mock.calls[0][0]).toContain(
+    `/route/v1/driving/${ME.lon.toFixed(6)},${ME.lat.toFixed(6)};${dest.lon.toFixed(6)},${dest.lat.toFixed(6)}?alternatives=3`,
+  );
+  expect(real.routes).toHaveLength(2);
+  expect(real.routes.map((r) => r.distance_m).sort((a, b) => a - b)).toEqual([2450, 2600]);
+  expect(real.routes[0].geometry.coordinates[0]).toEqual([107.604, -6.893]);
+  expect(real.routes[0].geometry.coordinates[real.routes[0].geometry.coordinates.length - 1]).toEqual([107.6175, -6.9097]);
+
+  await osrmApi.safeRoute(ME, dest);
+  expect(osrmFetch).toHaveBeenCalledTimes(1);
+});
+
+it('falls back to synthetic routes when OSRM hangs past timeout or returns bad payloads', async () => {
+  const dest = { lat: -6.9097, lon: 107.6175 };
+  const hangingFetch = jest.fn(
+    (_url: string, init: { signal?: AbortSignal }) =>
+      new Promise<{ ok: boolean; json(): Promise<any> }>((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+      }),
+  );
+  const hangBackend = new MockBackend(42, hangingFetch);
+  const hangApi = new ApiServiceImpl(new MockTransport(hangBackend), { log: () => undefined, retryDelayMs: () => 0 });
+  hangApi.setMockOsrm(true);
+  const res = await hangApi.safeRoute(ME, dest);
+  expect(hangingFetch).toHaveBeenCalledTimes(1);
+  expect(res.routes.length).toBeGreaterThan(0);
+
+  for (const badResponse of [
+    { ok: false, json: async () => ({}) },
+    { ok: true, json: async () => ({ code: 'NoRoute', routes: [] }) },
+    { ok: true, json: async () => ({ code: 'Ok', routes: [{ distance: NaN, duration: Infinity, geometry: { coordinates: [[107.6, -6.9]] } }] }) },
+  ]) {
+    const b = new MockBackend(42, jest.fn(async () => badResponse));
+    const a = new ApiServiceImpl(new MockTransport(b), { log: () => undefined, retryDelayMs: () => 0 });
+    a.setMockOsrm(true);
+    const fb = await a.safeRoute(ME, dest);
+    expect(fb.routes.length).toBeGreaterThan(0);
+  }
+});
+
+it('serves stale OSRM cache on HTTP error after TTL expiry and downsamples >2000 points preserving endpoints', async () => {
+  const dest = { lat: -6.9097, lon: 107.6175 };
+  const longCoords = Array.from({ length: 2500 }, (_, i) => [
+    107.604 + ((107.6175 - 107.604) * i) / 2499,
+    -6.893 + ((-6.9097 - -6.893) * i) / 2499,
+  ]);
+  let failNext = false;
+  const osrmFetch = jest.fn(async () => {
+    if (failNext) return { ok: false, json: async () => ({}) };
+    return {
+      ok: true,
+      json: async () => ({
+        code: 'Ok',
+        routes: [{ distance: 2500, duration: 310, geometry: { type: 'LineString', coordinates: longCoords } }],
+      }),
+    };
+  });
+  const nowSpy = jest.spyOn(Date, 'now');
+  const t0 = 1_700_000_000_000;
+  nowSpy.mockReturnValue(t0);
+  try {
+    const b = new MockBackend(42, osrmFetch);
+    const a = new ApiServiceImpl(new MockTransport(b), { log: () => undefined, retryDelayMs: () => 0 });
+    a.setMockOsrm(true);
+    const first = await a.safeRoute(ME, dest);
+    expect(first.routes[0].geometry.coordinates.length).toBeLessThanOrEqual(2000);
+    expect(first.routes[0].geometry.coordinates[0]).toEqual([107.604, -6.893]);
+    expect(first.routes[0].geometry.coordinates[first.routes[0].geometry.coordinates.length - 1]).toEqual([107.6175, -6.9097]);
+
+    nowSpy.mockReturnValue(t0 + 11 * 60 * 1000);
+    failNext = true;
+    const stale = await a.safeRoute(ME, dest);
+    expect(osrmFetch).toHaveBeenCalledTimes(2);
+    expect(stale.routes[0].distance_m).toBe(2500);
+  } finally {
+    nowSpy.mockRestore();
+  }
+});
+
+it('mockOsrm is false and setMockOsrm is a safe no-op on HttpTransport', () => {
+  const httpApi = new ApiServiceImpl(new HttpTransport('https://example.test/api'), { log: () => undefined });
+  expect(httpApi.mockOsrm).toBe(false);
+  httpApi.setMockOsrm(true);
+  expect(httpApi.mockOsrm).toBe(false);
 });

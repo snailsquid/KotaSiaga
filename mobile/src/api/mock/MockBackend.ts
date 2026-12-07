@@ -96,6 +96,32 @@ interface Req {
   query: Record<string, string | undefined>;
   body?: any;
   token?: string;
+  signal?: AbortSignal;
+}
+
+export type OsrmFetch = (url: string, init: { signal?: AbortSignal }) => Promise<{ ok: boolean; json(): Promise<any> }>;
+
+interface RouteCandidate {
+  points: Point[];
+  distance_m?: number;
+  duration_s?: number;
+}
+
+const OSRM_BASE = 'https://router.project-osrm.org';
+const OSRM_TIMEOUT_MS = 3000;
+const OSRM_CACHE_TTL_MS = 10 * 60 * 1000;
+const OSRM_CACHE_CAP = 64;
+const OSRM_MAX_POINTS = 2000;
+const OSRM_GEOM_STEP_M = 250;
+
+function downsample(pts: Point[], max: number): Point[] {
+  if (pts.length <= max) return pts;
+  const out: Point[] = [];
+  const last = pts.length - 1;
+  for (let i = 0; i < max; i++) {
+    out.push(pts[Math.round((i * last) / (max - 1))]);
+  }
+  return out;
 }
 
 export class MockBackend {
@@ -129,10 +155,14 @@ export class MockBackend {
   private scenario: string | null = null;
   /** Initial confirmations of seed reports (no stored votes behind them). */
   private seeded = new Map<string, number>();
+  osrmEnabled = false;
+  private osrmFetch: OsrmFetch;
+  private osrmCache = new Map<string, { at: number; candidates: RouteCandidate[] }>();
 
-  constructor(seed?: number) {
+  constructor(seed?: number, osrmFetch?: OsrmFetch) {
     this.seed = seed ?? Math.floor(Math.random() * 2 ** 31);
     this.rnd = mulberry32(this.seed);
+    this.osrmFetch = osrmFetch ?? ((url, init) => fetch(url, init));
     // AGENTS.md §7: always log the seed at startup.
     console.log(`[mock] KotaSiaga mock backend seed=${this.seed} tick=${config.mockTickSeconds}s scale=${config.mockTimeScale}`);
     this.init();
@@ -525,7 +555,61 @@ export class MockBackend {
   }
 
   // ---------------------------------------------------------------- routing (real, from current risk)
-  private safeRoutes(origin: Point, dest: Point, alternatives: number): { recommended_id: string; routes: Route[] } {
+  private async fetchOsrmCandidates(origin: Point, dest: Point, alternatives: number, signal?: AbortSignal): Promise<RouteCandidate[] | null> {
+    const n = Math.max(1, Math.min(3, alternatives));
+    const key = `${origin.lat.toFixed(4)},${origin.lon.toFixed(4)};${dest.lat.toFixed(4)},${dest.lon.toFixed(4)};${n}`;
+    const now = Date.now();
+    const hit = this.osrmCache.get(key);
+    if (hit && now - hit.at < OSRM_CACHE_TTL_MS) return hit.candidates;
+    const fallback = hit ? hit.candidates : null;
+    if (signal?.aborted) return fallback;
+
+    const url = `${OSRM_BASE}/route/v1/driving/${origin.lon.toFixed(6)},${origin.lat.toFixed(6)};${dest.lon.toFixed(6)},${dest.lat.toFixed(6)}?alternatives=${n > 1 ? n : 'false'}&overview=full&geometries=geojson&steps=false`;
+    const ctrl = new AbortController();
+    const onAbort = () => ctrl.abort();
+    signal?.addEventListener('abort', onAbort, { once: true });
+    if (signal?.aborted) ctrl.abort();
+    const timer = setTimeout(() => ctrl.abort(), OSRM_TIMEOUT_MS);
+    try {
+      const res = await this.osrmFetch(url, { signal: ctrl.signal });
+      if (!res.ok) return fallback;
+      const body = await res.json();
+      if (body?.code !== 'Ok' || !Array.isArray(body?.routes)) return fallback;
+      const parsed: RouteCandidate[] = [];
+      for (const r of body.routes.slice(0, 3)) {
+        const raw = r?.geometry?.coordinates;
+        if (!Array.isArray(raw)) continue;
+        const points: Point[] = [];
+        for (const p of raw) {
+          if (Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1])) {
+            points.push({ lat: p[1], lon: p[0] });
+          }
+        }
+        if (points.length < 2) continue;
+        parsed.push({
+          points: downsample(points, OSRM_MAX_POINTS),
+          distance_m: Number.isFinite(r.distance) ? Math.max(0, r.distance) : undefined,
+          duration_s: Number.isFinite(r.duration) ? Math.max(0, r.duration) : undefined,
+        });
+      }
+      if (parsed.length === 0) return fallback;
+      if (this.osrmCache.has(key)) {
+        this.osrmCache.delete(key);
+      } else if (this.osrmCache.size >= OSRM_CACHE_CAP) {
+        const oldest = this.osrmCache.keys().next().value;
+        if (oldest !== undefined) this.osrmCache.delete(oldest);
+      }
+      this.osrmCache.set(key, { at: now, candidates: parsed });
+      return parsed;
+    } catch {
+      return fallback;
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+    }
+  }
+
+  private syntheticCandidates(origin: Point, dest: Point): RouteCandidate[] {
     const straight = distanceM(origin, dest);
     const mid = { lat: (origin.lat + dest.lat) / 2, lon: (origin.lon + dest.lon) / 2 };
     const dx = (dest.lon - origin.lon) * M_PER_DEG_LON;
@@ -534,14 +618,20 @@ export class MockBackend {
     const nx = -dy / len;
     const ny = dx / len;
     const bend = Math.max(400, straight * 0.3);
-    const candidates: Point[][] = [
-      [origin, { lat: dest.lat, lon: origin.lon }, dest],
-      [origin, { lat: origin.lat, lon: dest.lon }, dest],
-      [origin, offset(mid, nx * bend, ny * bend), dest],
-      [origin, offset(mid, -nx * bend, -ny * bend), dest],
+    return [
+      { points: [origin, { lat: dest.lat, lon: origin.lon }, dest] },
+      { points: [origin, { lat: origin.lat, lon: dest.lon }, dest] },
+      { points: [origin, offset(mid, nx * bend, ny * bend), dest] },
+      { points: [origin, offset(mid, -nx * bend, -ny * bend), dest] },
     ];
-    const routes: (Route & { cost: number; worstCell: string | null })[] = candidates.map((pts, k) => {
-      const dense = densify(pts, 50);
+  }
+
+  private async safeRoutes(origin: Point, dest: Point, alternatives: number, signal?: AbortSignal): Promise<{ recommended_id: string; routes: Route[] }> {
+    const osrm = this.osrmEnabled ? await this.fetchOsrmCandidates(origin, dest, alternatives, signal) : null;
+    const fromOsrm = osrm !== null && osrm.length > 0;
+    const candidates = fromOsrm ? osrm : this.syntheticCandidates(origin, dest);
+    const routes: (Route & { cost: number; worstCell: string | null })[] = candidates.map((cand, k) => {
+      const dense = densify(cand.points, 50);
       let dist = 0;
       let penalty = 0;
       let worst: RiskLevel = 'safe';
@@ -560,8 +650,9 @@ export class MockBackend {
           }
         }
       }
-      const roadDist = dist * 1.25;
-      const duration = roadDist / 6.5; // ~23 km/h city traffic
+      const roadDist = cand.distance_m ?? dist * 1.25;
+      const duration = cand.duration_s ?? roadDist / 6.5;
+      const geomPoints = fromOsrm ? downsample(densify(cand.points, OSRM_GEOM_STEP_M), OSRM_MAX_POINTS) : dense;
       const reasons: string[] = [];
       if (passed.size > 0) {
         reasons.push(`Melewati ${passed.size} area ${RISK_LABEL[worst]}${worstCell ? this.causeNear(worstCell) : ''}.`);
@@ -572,7 +663,7 @@ export class MockBackend {
         duration_s: Math.round(duration),
         risk_penalty: Math.round(penalty * 100) / 100,
         max_risk_level: worst,
-        geometry: { type: 'LineString', coordinates: dense.map((p) => [round6(p.lon), round6(p.lat)] as [number, number]) },
+        geometry: { type: 'LineString', coordinates: geomPoints.map((p) => [round6(p.lon), round6(p.lat)] as [number, number]) },
         reasons,
         cost: duration * (1 + 3 * penalty) + (worst === 'danger' ? 3600 : 0),
         worstCell,
@@ -581,7 +672,7 @@ export class MockBackend {
     // drop near-duplicates, keep the best `alternatives`
     const uniq: typeof routes = [];
     for (const r of routes.sort((a, b) => a.cost - b.cost)) {
-      if (uniq.some((u) => Math.abs(u.distance_m - r.distance_m) < 60 && u.max_risk_level === r.max_risk_level)) continue;
+      if (!fromOsrm && uniq.some((u) => Math.abs(u.distance_m - r.distance_m) < 60 && u.max_risk_level === r.max_risk_level)) continue;
       uniq.push(r);
     }
     const chosen = uniq.slice(0, Math.max(1, Math.min(3, alternatives)));
@@ -683,7 +774,7 @@ export class MockBackend {
   }
 
   // ---------------------------------------------------------------- HTTP-like router
-  handle(req: Req): Resp {
+  async handle(req: Req): Promise<Resp> {
     const { method, path, query } = req;
     const ok = (data: unknown, stale = false, status = 200, extra: Partial<Meta> = {}): Resp => ({
       status,
@@ -804,7 +895,7 @@ export class MockBackend {
         return err(422, 'validation_error', 'origin dan destination wajib');
       }
       if (stale) return err(503, 'upstream_unavailable', 'Layanan rute sedang tidak tersedia');
-      const routes = this.safeRoutes(o, d, Number(b.alternatives ?? 3) || 3);
+      const routes = await this.safeRoutes(o, d, Number(b.alternatives ?? 3) || 3, req.signal);
       return ok({ ...routes, destination: resolved ? this.withRisk(resolved) : null });
     }
 

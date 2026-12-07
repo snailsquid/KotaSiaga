@@ -38,7 +38,7 @@ export function RouteSheet() {
   }, [origin.lat, origin.lon, e.dest.lat, e.dest.lon]);
 
   const rr = s.routes.result;
-  const selected = e.selected ?? rr?.recommended_id;
+  const selected = rr?.routes.some((r) => r.id === e.selected) ? e.selected : rr?.recommended_id;
 
   useEffect(() => {
     if (rr?.routes.length) {
@@ -167,7 +167,8 @@ export function RouteDetailSheet() {
   const s = useStore();
   const e = s.nav.current as Extract<SheetEntry, { view: 'route_detail' }>;
   const origin = useOrigin(e.origin);
-  const r = s.routes.result?.routes.find((x) => x.id === e.routeId);
+  const rr = s.routes.result;
+  const r = rr?.routes.find((x) => x.id === e.routeId) ?? rr?.routes.find((x) => x.id === rr.recommended_id);
   const now = useMemo(() => (r ? currentMaxRisk(r, s.data.cells) : null), [r, s.data.cells]);
 
   const areas = useMemo(() => {

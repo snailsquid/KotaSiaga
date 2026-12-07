@@ -378,6 +378,16 @@ export class ApiServiceImpl {
   }
 
   // ---------------------------------------------------------------- mock only (demo controls, AGENTS.md §7)
+  get mockOsrm(): boolean {
+    return this.transport instanceof MockTransport && this.transport.backend.osrmEnabled;
+  }
+
+  setMockOsrm(enabled: boolean) {
+    if (this.transport instanceof MockTransport) {
+      this.transport.backend.osrmEnabled = enabled;
+    }
+  }
+
   async mockScenario(name: MockScenario | 'offline', at?: Point, upstream?: 'tourism' | 'health' | 'kotasiaga') {
     if (!(this.transport instanceof MockTransport)) throw new ApiError('not_found', 'Hanya tersedia di mode MOCK');
     if (name === 'offline') {
