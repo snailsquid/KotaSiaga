@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::extract::{ConnectInfo, Path, Query, Request, State};
-use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
@@ -844,14 +844,142 @@ fn admin(app: &App, h: &HeaderMap) -> Result<(), ApiError> {
 }
 
 fn mock_state(app: &App) -> Value {
-    json!({"data": {"seed": app.cfg.mock_seed, "upstreams_down": app.faults.down(),
-                    "tourism": if app.cfg.tourism.mock { "mock" } else { "live" },
-                    "health": if app.cfg.health.mock { "mock" } else { "live" }},
-           "meta": {"seq": app.seq(), "updated_at": partner_contracts::iso(Utc::now()), "source": "mock", "stale": !app.faults.down().is_empty()}})
+    let t = app.tourism_feed();
+    let h = app.health_feed();
+    let tf = app.faults.snapshot(tourism::SERVICE);
+    let hf = app.faults.snapshot(health::SERVICE);
+    let kf = app.faults.snapshot(KOTASIAGA);
+    let down = app.faults.down();
+    let any_fault = !down.is_empty()
+        || tf.status_code.is_some()
+        || hf.status_code.is_some()
+        || kf.status_code.is_some();
+    json!({
+        "data": {
+            "seed": app.cfg.mock_seed,
+            "upstreams_down": down,
+            "tourism": if app.cfg.tourism.mock { "mock" } else { "live" },
+            "health": if app.cfg.health.mock { "mock" } else { "live" },
+            "partners": {
+                "tourism": {
+                    "mode": if app.cfg.tourism.mock { "mock" } else { "live" },
+                    "down": tf.down,
+                    "stale": t.stale,
+                    "latency_ms": tf.latency_ms,
+                    "status_code": tf.status_code,
+                    "last_error": t.last_error,
+                },
+                "health": {
+                    "mode": if app.cfg.health.mock { "mock" } else { "live" },
+                    "down": hf.down,
+                    "stale": h.stale,
+                    "latency_ms": hf.latency_ms,
+                    "status_code": hf.status_code,
+                    "last_error": h.last_error,
+                },
+                "kotasiaga": {
+                    "mode": "live",
+                    "down": kf.down,
+                    "stale": app.risk_is_stale(),
+                    "latency_ms": kf.latency_ms,
+                    "status_code": kf.status_code,
+                    "last_error": Value::Null,
+                },
+            }
+        },
+        "meta": {
+            "seq": app.seq(),
+            "updated_at": partner_contracts::iso(Utc::now()),
+            "source": "mock",
+            "stale": any_fault || t.stale || h.stale || app.risk_is_stale()
+        }
+    })
 }
 
 async fn mock_get(State(app): State<Shared>, h: HeaderMap) -> ApiResult {
     admin(&app, &h)?;
+    Ok(Json(mock_state(&app)).into_response())
+}
+
+async fn mock_partner(
+    State(app): State<Shared>,
+    h: HeaderMap,
+    b: Result<Json<Value>, axum::extract::rejection::JsonRejection>,
+) -> ApiResult {
+    admin(&app, &h)?;
+    let req = json_body(b)?;
+    let partner = req.get("partner").and_then(Value::as_str).ok_or_else(|| {
+        ApiError::invalid("partner wajib diisi (tourism, health, kotasiaga, all)")
+    })?;
+    if ![tourism::SERVICE, health::SERVICE, KOTASIAGA, "all"].contains(&partner) {
+        return Err(ApiError::invalid(
+            "partner harus tourism, health, kotasiaga, atau all",
+        ));
+    }
+    let down = match req.get("down") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(
+            v.as_bool()
+                .ok_or_else(|| ApiError::invalid("down harus boolean"))?,
+        ),
+    };
+    let duration_s = match req.get("duration_s") {
+        None | Some(Value::Null) => 3600u64,
+        Some(v) => v
+            .as_u64()
+            .filter(|s| (5..=3600).contains(s))
+            .ok_or_else(|| ApiError::invalid("duration_s harus antara 5 dan 3600"))?,
+    };
+    let latency_ms = match req.get("latency_ms") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(
+            v.as_u64()
+                .filter(|ms| *ms <= 10_000)
+                .ok_or_else(|| ApiError::invalid("latency_ms harus antara 0 dan 10000"))?,
+        ),
+    };
+    let status_code = match req.get("status_code") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(v) => match v.as_u64() {
+            Some(0) => Some(None),
+            Some(c) if (500..=599).contains(&c) => Some(Some(c as u16)),
+            _ => {
+                return Err(ApiError::invalid(
+                    "status_code harus 500 sampai 599, atau 0 / null untuk membersihkan",
+                ));
+            }
+        },
+    };
+    let targets: &[&str] = if partner == "all" {
+        &[tourism::SERVICE, health::SERVICE, KOTASIAGA]
+    } else {
+        &[partner]
+    };
+    for &t in targets {
+        app.faults.set_partner(
+            t,
+            down,
+            Duration::from_secs(duration_s),
+            latency_ms,
+            status_code,
+        );
+    }
+    tracing::info!(
+        partner,
+        ?down,
+        ?latency_ms,
+        ?status_code,
+        "mock partner input updated"
+    );
+    let now = Utc::now();
+    for &t in targets {
+        match t {
+            "tourism" => app.refresh_tourism(now).await,
+            "health" => app.refresh_health(now).await,
+            _ => app.refresh_risk().await,
+        }
+    }
     Ok(Json(mock_state(&app)).into_response())
 }
 
@@ -913,6 +1041,40 @@ async fn not_found() -> ApiError {
     ApiError::not_found("Endpoint tidak ditemukan")
 }
 
+async fn mock_panel_index() -> impl IntoResponse {
+    (
+        [
+            ("content-type", "text/html; charset=utf-8"),
+            ("cache-control", "no-cache"),
+        ],
+        include_str!("../../../tools/mock-panel/index.html"),
+    )
+}
+
+async fn mock_panel_js() -> impl IntoResponse {
+    (
+        [
+            ("content-type", "application/javascript; charset=utf-8"),
+            ("cache-control", "no-cache"),
+        ],
+        include_str!("../../../tools/mock-panel/app.js"),
+    )
+}
+
+async fn mock_panel_css() -> impl IntoResponse {
+    (
+        [
+            ("content-type", "text/css; charset=utf-8"),
+            ("cache-control", "no-cache"),
+        ],
+        include_str!("../../../tools/mock-panel/styles.css"),
+    )
+}
+
+async fn redirect_demo() -> Response {
+    axum::response::Redirect::permanent("/_demo/").into_response()
+}
+
 pub fn router(app: Shared) -> Router {
     let api = Router::new()
         .route("/health", get(health_check))
@@ -941,12 +1103,85 @@ pub fn router(app: Shared) -> Router {
         .route("/auth/me", get(auth_me))
         .route("/_mock/scenario", post(mock_scenario))
         .route("/_mock/state", get(mock_get))
+        .route("/_mock/inputs/partner", post(mock_partner))
         .fallback(not_found);
-    Router::new()
+    let mut root = Router::new()
         .route("/health", get(health_check))
-        .nest("/api", api)
-        .fallback(not_found)
+        .nest("/api", api);
+    if app.cfg.mock_panel_enabled {
+        root = root
+            .route("/_demo", get(redirect_demo))
+            .route("/mock-panel", get(redirect_demo))
+            .route("/_demo/", get(mock_panel_index))
+            .route("/_demo/index.html", get(mock_panel_index))
+            .route("/_demo/app.js", get(mock_panel_js))
+            .route("/_demo/styles.css", get(mock_panel_css));
+    }
+    root.fallback(not_found)
         .layer(middleware::from_fn_with_state(app.clone(), rate_limit))
+        .layer(middleware::from_fn_with_state(app.clone(), optional_cors))
         .layer(axum::extract::DefaultBodyLimit::max(256 * 1024))
         .with_state(app)
+}
+
+fn match_cors_origin(configured: &str, req_origin: Option<&str>) -> Option<(String, bool)> {
+    let trimmed = configured.trim();
+    if trimmed == "*" {
+        return Some(("*".to_string(), false));
+    }
+    let origin = req_origin?;
+    for allowed in trimmed.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        if allowed == origin {
+            return Some((origin.to_string(), true));
+        }
+    }
+    None
+}
+
+async fn optional_cors(State(app): State<Shared>, req: Request, next: Next) -> Response {
+    let Some(configured) = app.cfg.mock_panel_cors_origin.as_deref() else {
+        return next.run(req).await;
+    };
+    let req_origin = req
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let matched = match_cors_origin(configured, req_origin.as_deref());
+    if req.method() == Method::OPTIONS {
+        let mut res = StatusCode::NO_CONTENT.into_response();
+        if let Some((origin, vary)) = matched {
+            let h = res.headers_mut();
+            if let Ok(v) = HeaderValue::from_str(&origin) {
+                h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, v);
+            }
+            if vary {
+                h.insert(header::VARY, HeaderValue::from_static("Origin"));
+            }
+            h.insert(
+                header::ACCESS_CONTROL_ALLOW_METHODS,
+                HeaderValue::from_static("GET, POST, DELETE, OPTIONS"),
+            );
+            h.insert(
+                header::ACCESS_CONTROL_ALLOW_HEADERS,
+                HeaderValue::from_static("Content-Type, X-API-Key, Authorization"),
+            );
+            h.insert(
+                header::ACCESS_CONTROL_MAX_AGE,
+                HeaderValue::from_static("600"),
+            );
+        }
+        return res;
+    }
+    let mut res = next.run(req).await;
+    if let Some((origin, vary)) = matched {
+        let h = res.headers_mut();
+        if let Ok(v) = HeaderValue::from_str(&origin) {
+            h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, v);
+        }
+        if vary {
+            h.insert(header::VARY, HeaderValue::from_static("Origin"));
+        }
+    }
+    res
 }

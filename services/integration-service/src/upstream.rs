@@ -46,15 +46,49 @@ impl Resp {
     }
 }
 
+#[derive(Default, Clone, Debug)]
+struct PartnerFault {
+    down_until: Option<Instant>,
+    latency_ms: u64,
+    status_code: Option<u16>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PartnerFaultSnapshot {
+    pub down: bool,
+    pub latency_ms: u64,
+    pub status_code: Option<u16>,
+}
+
 #[derive(Default)]
-pub struct Faults(Mutex<HashMap<String, Instant>>);
+pub struct Faults(Mutex<HashMap<String, PartnerFault>>);
 
 impl Faults {
     pub fn set(&self, upstream: &str, for_: Duration) {
-        self.0
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(upstream.to_string(), Instant::now() + for_);
+        let mut m = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = m.entry(upstream.to_string()).or_default();
+        entry.down_until = Some(Instant::now() + for_);
+    }
+
+    pub fn set_partner(
+        &self,
+        upstream: &str,
+        down: Option<bool>,
+        for_: Duration,
+        latency_ms: Option<u64>,
+        status_code: Option<Option<u16>>,
+    ) {
+        let mut m = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = m.entry(upstream.to_string()).or_default();
+        if let Some(d) = down {
+            entry.down_until = d.then(|| Instant::now() + for_);
+        }
+        if let Some(ms) = latency_ms {
+            entry.latency_ms = ms;
+        }
+        if let Some(code) = status_code {
+            entry.status_code = code;
+        }
     }
 
     pub fn clear(&self) {
@@ -66,7 +100,43 @@ impl Faults {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(upstream)
-            .is_some_and(|t| *t > Instant::now())
+            .and_then(|f| f.down_until)
+            .is_some_and(|t| t > Instant::now())
+    }
+
+    pub fn latency_ms(&self, upstream: &str) -> u64 {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(upstream)
+            .map(|f| f.latency_ms)
+            .unwrap_or(0)
+    }
+
+    pub fn status_code(&self, upstream: &str) -> Option<u16> {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(upstream)
+            .and_then(|f| f.status_code)
+    }
+
+    pub fn snapshot(&self, upstream: &str) -> PartnerFaultSnapshot {
+        let now = Instant::now();
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(upstream)
+            .map(|f| PartnerFaultSnapshot {
+                down: f.down_until.is_some_and(|t| t > now),
+                latency_ms: f.latency_ms,
+                status_code: f.status_code,
+            })
+            .unwrap_or(PartnerFaultSnapshot {
+                down: false,
+                latency_ms: 0,
+                status_code: None,
+            })
     }
 
     pub fn down(&self) -> Vec<String> {
@@ -76,7 +146,7 @@ impl Faults {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .iter()
-            .filter(|(_, t)| **t > now)
+            .filter(|(_, f)| f.down_until.is_some_and(|t| t > now))
             .map(|(k, _)| k.clone())
             .collect();
         v.sort();
@@ -204,17 +274,42 @@ impl Client {
         faults: &Faults,
     ) -> Result<Resp, FetchError> {
         let path = log_path(url);
+        let delay = faults.latency_ms(service);
+        if delay > 0 {
+            tokio::time::sleep(Duration::from_millis(delay)).await;
+        }
         if faults.is_down(service) {
             log_call(
                 service,
                 method.as_str(),
                 &path,
                 "simulated_down",
-                0,
+                delay,
                 1,
                 "mock",
             );
             return Err(FetchError::Network("simulated outage (mock fault)".into()));
+        }
+        if let Some(code) = faults.status_code(service) {
+            log_call(
+                service,
+                method.as_str(),
+                &path,
+                &code.to_string(),
+                delay,
+                1,
+                "mock",
+            );
+            return Ok(Resp {
+                status: code,
+                body: serde_json::json!({
+                    "error": {
+                        "code": "upstream_unavailable",
+                        "message": format!("simulated HTTP {code} (mock fault)")
+                    }
+                }),
+                retry_after: None,
+            });
         }
         let mut attempt = 1u8;
         loop {

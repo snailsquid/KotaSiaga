@@ -14,6 +14,8 @@ pub struct Config {
     pub admin_api_key: Option<String>,
     /// Shared with identity-service to verify user JWTs. `None` = every Bearer token is rejected.
     pub jwt_secret: Option<Vec<u8>>,
+    /// Optional CORS `Access-Control-Allow-Origin` for the off-STB Mock Panel (e.g. `http://localhost:8090` or `*`).
+    pub mock_panel_cors_origin: Option<String>,
     pub upstreams: UpstreamConfig,
 }
 
@@ -48,6 +50,7 @@ impl Config {
 #[derive(Debug, Clone)]
 pub struct MockConfig {
     pub enabled: bool,
+    pub auto_tick: bool,
     pub tick_seconds: u64,
     pub time_scale: u32,
     pub seed: u64,
@@ -159,9 +162,11 @@ impl Config {
             jwt_secret: get("JWT_SECRET")
                 .filter(|s| s.len() >= auth_token::MIN_SECRET_LEN)
                 .map(String::into_bytes),
+            mock_panel_cors_origin: get("MOCK_PANEL_CORS_ORIGIN"),
             upstreams,
             mock: MockConfig {
                 enabled: mock_mode,
+                auto_tick: parse_opt_bool(&get, "MOCK_AUTO_TICK")?.unwrap_or(true),
                 tick_seconds,
                 time_scale,
                 seed,
@@ -331,5 +336,24 @@ mod tests {
     #[test]
     fn rejects_bad_bool() {
         assert!(cfg(&[("MOCK_MODE", "yes")]).is_err());
+    }
+
+    #[test]
+    fn mock_auto_tick_and_cors_config() {
+        let def = cfg(&[("MOCK_MODE", "true")]).unwrap();
+        assert!(def.mock.auto_tick);
+        assert!(def.mock_panel_cors_origin.is_none());
+
+        let paused = cfg(&[
+            ("MOCK_MODE", "true"),
+            ("MOCK_AUTO_TICK", "false"),
+            ("MOCK_PANEL_CORS_ORIGIN", "http://localhost:8090"),
+        ])
+        .unwrap();
+        assert!(!paused.mock.auto_tick);
+        assert_eq!(
+            paused.mock_panel_cors_origin.as_deref(),
+            Some("http://localhost:8090")
+        );
     }
 }

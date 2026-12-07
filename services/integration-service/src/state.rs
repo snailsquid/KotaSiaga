@@ -179,14 +179,22 @@ impl App {
                     }
                     r.body
                 }
-                _ if self.faults.is_down(service) => {
-                    log_call(service, "GET", path, "simulated_down", 0, 1, "mock");
-                    return Err((
-                        "simulated_down".into(),
-                        "simulated outage (mock fault)".into(),
-                    ));
-                }
                 _ => {
+                    let delay = self.faults.latency_ms(service);
+                    if delay > 0 {
+                        tokio::time::sleep(Duration::from_millis(delay)).await;
+                    }
+                    if self.faults.is_down(service) {
+                        log_call(service, "GET", path, "simulated_down", delay, 1, "mock");
+                        return Err((
+                            "simulated_down".into(),
+                            "simulated outage (mock fault)".into(),
+                        ));
+                    }
+                    if let Some(code) = self.faults.status_code(service) {
+                        log_call(service, "GET", path, &code.to_string(), delay, 1, "mock");
+                        return Err((format!("http_{code}"), format!("HTTP {code} (mock fault)")));
+                    }
                     let started = Instant::now();
                     let v = mock(now, partner_contracts::PAGE_LIMIT, offset);
                     log_call(
@@ -194,7 +202,7 @@ impl App {
                         "GET",
                         path,
                         "200",
-                        started.elapsed().as_millis() as u64,
+                        delay + started.elapsed().as_millis() as u64,
                         1,
                         "mock",
                     );

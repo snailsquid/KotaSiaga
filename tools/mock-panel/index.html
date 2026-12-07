@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>KotaSiaga — Controllable Demo Mock Panel</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="dot" id="conn-dot"></span>
+      <div>
+        <h1>KotaSiaga Demo Mock Panel</h1>
+        <p class="subtitle">Off-STB input controller — mocks raw inputs only; verification, risk &amp; routing run real code.</p>
+      </div>
+    </div>
+    <div class="sim-status">
+      <span id="sim-mode-badge" class="badge badge-muted">DISCONNECTED</span>
+      <span id="sim-tick-badge" class="badge badge-neutral">tick: —</span>
+      <span id="sim-seq-badge" class="badge badge-neutral">seq: —</span>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Connection & Auth Bar -->
+    <section class="card">
+      <div class="card-header">
+        <h2>Connection &amp; Auth</h2>
+        <div class="btn-group">
+          <button type="button" class="btn btn-sm" id="preset-local">Localhost</button>
+          <button type="button" class="btn btn-sm" id="preset-live">Live (STB + Volta)</button>
+        </div>
+      </div>
+      <div class="grid-4">
+        <label class="field">
+          <span>Core API Base URL</span>
+          <input id="core-url" type="url" placeholder="http://localhost:8080/api" autocomplete="off" />
+        </label>
+        <label class="field">
+          <span>Core Admin Key (<code>X-API-Key</code>)</span>
+          <input id="core-key" type="password" placeholder="Stored in sessionStorage only" autocomplete="off" />
+        </label>
+        <label class="field">
+          <span>Integration API Base URL</span>
+          <input id="int-url" type="url" placeholder="http://localhost:8090/api" autocomplete="off" />
+        </label>
+        <label class="field">
+          <span>Integration Admin Key (<code>X-API-Key</code>)</span>
+          <input id="int-key" type="password" placeholder="Stored in sessionStorage only" autocomplete="off" />
+        </label>
+      </div>
+      <div class="row-actions">
+        <button type="button" class="btn btn-primary" id="btn-connect">Connect &amp; Poll (2s)</button>
+        <button type="button" class="btn" id="btn-disconnect" disabled>Disconnect</button>
+        <button type="button" class="btn" id="btn-refresh">Poll Once</button>
+        <button type="button" class="btn btn-ghost" id="btn-clear-keys">Clear Session Keys</button>
+        <span class="hint" id="conn-msg">Keys are kept in <code>sessionStorage</code> only (cleared when tab closes).</span>
+      </div>
+    </section>
+
+    <!-- Simulation Control Bar -->
+    <section class="card">
+      <div class="card-header">
+        <h2>Simulation Controls (Core)</h2>
+        <button type="button" class="btn btn-danger" id="btn-reset-baseline">Reset to Calm Baseline</button>
+      </div>
+      <div class="sim-controls">
+        <button type="button" class="btn btn-primary" id="btn-pause-resume">Pause</button>
+        <button type="button" class="btn" id="btn-step-1">+1 Step</button>
+        <button type="button" class="btn" id="btn-step-5">+5 Steps</button>
+        <label class="toggle">
+          <input type="checkbox" id="toggle-auto-faults" checked />
+          <span>Random Faults</span>
+        </label>
+        <label class="toggle">
+          <input type="checkbox" id="toggle-auto-rain" checked />
+          <span>Auto Rain</span>
+        </label>
+      </div>
+    </section>
+
+    <!-- Demo Beats (0-5) & Presets -->
+    <section class="card">
+      <div class="card-header">
+        <h2>Demo Beats (0–5)</h2>
+        <span class="hint">One-click choreography for live presentation</span>
+      </div>
+      <div class="beats-grid">
+        <button type="button" class="beat-btn" data-beat="0">
+          <span class="beat-num">Beat 0</span>
+          <strong>Calm Baseline</strong>
+          <small>Reset, pause, recover partners</small>
+        </button>
+        <button type="button" class="beat-btn" data-beat="1">
+          <span class="beat-num">Beat 1</span>
+          <strong>Heavy Rain / Risk</strong>
+          <small>50 mm/h + storm at Gedung Sate</small>
+        </button>
+        <button type="button" class="beat-btn" data-beat="2">
+          <span class="beat-num">Beat 2</span>
+          <strong>Citizen Report</strong>
+          <small>Inject waiting flood at Jl. Pasteur</small>
+        </button>
+        <button type="button" class="beat-btn" data-beat="3">
+          <span class="beat-num">Beat 3</span>
+          <strong>Road Closure / Disaster</strong>
+          <small>Block Jl. Braga for safe rerouting</small>
+        </button>
+        <button type="button" class="beat-btn" data-beat="4">
+          <span class="beat-num">Beat 4</span>
+          <strong>Partner Outage</strong>
+          <small>Tourism + Health down (stale cache)</small>
+        </button>
+        <button type="button" class="beat-btn" data-beat="4b">
+          <span class="beat-num">Beat 4b</span>
+          <strong>Recover Partners</strong>
+          <small>Restore Tourism, Health &amp; Core</small>
+        </button>
+        <button type="button" class="beat-btn beat-reset" data-beat="5">
+          <span class="beat-num">Beat 5</span>
+          <strong>Reset All</strong>
+          <small>Return to calm baseline</small>
+        </button>
+      </div>
+
+      <div class="divider"></div>
+
+      <div class="two-col">
+        <div>
+          <h3>Core Scenario Presets</h3>
+          <div class="chip-grid" id="core-presets">
+            <button type="button" class="btn btn-sm" data-scenario="rain_storm">rain_storm</button>
+            <button type="button" class="btn btn-sm" data-scenario="flood_verified">flood_verified</button>
+            <button type="button" class="btn btn-sm" data-scenario="road_closure">road_closure</button>
+            <button type="button" class="btn btn-sm" data-scenario="event_crowd">event_crowd</button>
+            <button type="button" class="btn btn-sm" data-scenario="disaster_signal">disaster_signal</button>
+            <button type="button" class="btn btn-sm" data-scenario="upstream_down">upstream_down</button>
+            <button type="button" class="btn btn-sm" data-scenario="recover">recover</button>
+            <button type="button" class="btn btn-sm" data-scenario="reset">reset</button>
+          </div>
+        </div>
+        <div>
+          <h3>Integration Partner Toggles</h3>
+          <div class="partner-controls">
+            <div class="partner-row">
+              <span>Tourism</span>
+              <span id="p-state-tourism" class="badge badge-muted">—</span>
+              <button type="button" class="btn btn-sm" data-partner="tourism" data-down="true">Down</button>
+              <button type="button" class="btn btn-sm" data-partner="tourism" data-down="false">Up</button>
+            </div>
+            <div class="partner-row">
+              <span>Health</span>
+              <span id="p-state-health" class="badge badge-muted">—</span>
+              <button type="button" class="btn btn-sm" data-partner="health" data-down="true">Down</button>
+              <button type="button" class="btn btn-sm" data-partner="health" data-down="false">Up</button>
+            </div>
+            <div class="partner-row">
+              <span>KotaSiaga</span>
+              <span id="p-state-kotasiaga" class="badge badge-muted">—</span>
+              <button type="button" class="btn btn-sm" data-partner="kotasiaga" data-down="true">Down</button>
+              <button type="button" class="btn btn-sm" data-partner="kotasiaga" data-down="false">Up</button>
+            </div>
+            <div class="partner-row">
+              <span>All Partners</span>
+              <span class="hint">Clears down, latency &amp; 5xx</span>
+              <button type="button" class="btn btn-sm btn-primary" id="btn-recover-partners">Recover All</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Fine-Grained Injectors -->
+    <div class="injectors-grid">
+      <!-- Weather Injector -->
+      <section class="card">
+        <div class="card-header">
+          <h2>Weather Injector</h2>
+          <span class="hint"><code>WeatherState</code> (0–60 mm/h)</span>
+        </div>
+        <label class="field">
+          <span>Base Rain: <strong id="weather-rain-val">0.0</strong> mm/h</span>
+          <input id="weather-rain" type="range" min="0" max="60" step="0.5" value="0" />
+        </label>
+        <div class="grid-2">
+          <label class="field">
+            <span>Temperature Offset (°C, -10..10)</span>
+            <input id="weather-temp-offset" type="number" min="-10" max="10" step="0.5" value="0" />
+          </label>
+          <label class="toggle" style="margin-top: 1.5rem;">
+            <input type="checkbox" id="weather-storm-enable" />
+            <span>Include Local Storm</span>
+          </label>
+        </div>
+        <div id="storm-fields" class="grid-2 hidden">
+          <label class="field">
+            <span>Storm Location</span>
+            <select id="storm-preset"></select>
+          </label>
+          <label class="field">
+            <span>Storm Peak (0–60 mm/h)</span>
+            <input id="storm-peak" type="number" min="0" max="60" step="1" value="42" />
+          </label>
+          <label class="field">
+            <span>Storm Lat</span>
+            <input id="storm-lat" type="number" step="0.0001" value="-6.9025" />
+          </label>
+          <label class="field">
+            <span>Storm Lon</span>
+            <input id="storm-lon" type="number" step="0.0001" value="107.6188" />
+          </label>
+        </div>
+        <div class="row-actions">
+          <button type="button" class="btn btn-primary" id="btn-apply-weather">Apply Weather</button>
+          <button type="button" class="btn" id="btn-clear-storm">Clear Storm</button>
+        </div>
+      </section>
+
+      <!-- Citizen Report Injector -->
+      <section class="card">
+        <div class="card-header">
+          <h2>Citizen Report Injector</h2>
+          <span class="hint">Injects in <code>waiting</code> state; verify via <code>confirm</code>/<code>dispute</code></span>
+        </div>
+        <div class="grid-2">
+          <label class="field">
+            <span>Category</span>
+            <select id="report-category">
+              <option value="flood">flood</option>
+              <option value="accident">accident</option>
+              <option value="road_damage">road_damage</option>
+              <option value="road_closure">road_closure</option>
+              <option value="event_crowd">event_crowd</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Severity (1–3)</span>
+            <select id="report-severity">
+              <option value="1">1 (Low)</option>
+              <option value="2">2 (Medium)</option>
+              <option value="3" selected>3 (High)</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Bandung Preset</span>
+            <select id="report-preset"></select>
+          </label>
+          <label class="field">
+            <span>Description (optional)</span>
+            <input id="report-desc" type="text" placeholder="Genangan di jalur utama" maxlength="500" />
+          </label>
+          <label class="field">
+            <span>Lat</span>
+            <input id="report-lat" type="number" step="0.0001" value="-6.8942" />
+          </label>
+          <label class="field">
+            <span>Lon</span>
+            <input id="report-lon" type="number" step="0.0001" value="107.5880" />
+          </label>
+        </div>
+        <div class="row-actions">
+          <button type="button" class="btn btn-primary" id="btn-inject-report">Inject Waiting Report</button>
+        </div>
+
+        <h3>Recent Injected Reports</h3>
+        <div id="injected-reports-list" class="list-box">
+          <p class="muted">No injected reports yet.</p>
+        </div>
+      </section>
+
+      <!-- Disaster / Road Closure / Crowd Injector -->
+      <section class="card">
+        <div class="card-header">
+          <h2>Disaster / Hazard Injector</h2>
+          <span class="hint">Feeds real risk grid &amp; safe routing</span>
+        </div>
+        <div class="grid-2">
+          <label class="field">
+            <span>Hazard Kind</span>
+            <select id="disaster-kind">
+              <option value="flood">flood (disaster signal)</option>
+              <option value="road_closure">road_closure (verified hazard)</option>
+              <option value="event_crowd">event_crowd (verified hazard)</option>
+              <option value="fire">fire (disaster signal)</option>
+              <option value="wind">wind (disaster signal)</option>
+              <option value="earthquake">earthquake (disaster signal)</option>
+              <option value="haze">haze (disaster signal)</option>
+              <option value="volcano">volcano (disaster signal)</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Bandung Preset</span>
+            <select id="disaster-preset"></select>
+          </label>
+          <label class="field">
+            <span>Lat</span>
+            <input id="disaster-lat" type="number" step="0.0001" value="-6.9175" />
+          </label>
+          <label class="field">
+            <span>Lon</span>
+            <input id="disaster-lon" type="number" step="0.0001" value="107.6191" />
+          </label>
+        </div>
+        <div class="row-actions">
+          <button type="button" class="btn btn-primary" id="btn-inject-disaster">Inject Hazard</button>
+          <button type="button" class="btn" id="btn-clear-disasters">Clear Active Disasters</button>
+        </div>
+
+        <h3>Active Disaster Signals</h3>
+        <div id="active-disasters-list" class="list-box">
+          <p class="muted">No active disaster signals.</p>
+        </div>
+      </section>
+    </div>
+
+    <!-- Live State & Action Log -->
+    <div class="two-col">
+      <section class="card">
+        <div class="card-header">
+          <h2>Live State Snapshot</h2>
+          <span id="last-poll" class="hint">Not polled yet</span>
+        </div>
+        <div class="state-summary" id="state-summary">
+          <p class="muted">Connect to Core and/or Integration to inspect live state.</p>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <h2>Action Log</h2>
+          <button type="button" class="btn btn-sm btn-ghost" id="btn-clear-log">Clear</button>
+        </div>
+        <ul id="action-log" class="log-list"></ul>
+      </section>
+    </div>
+  </main>
+
+  <script src="./app.js"></script>
+</body>
+</html>

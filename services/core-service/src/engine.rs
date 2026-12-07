@@ -208,6 +208,56 @@ impl World {
         self.reports.iter()
     }
 
+    pub fn find_report(&self, id: &str) -> Option<&Report> {
+        self.reports
+            .iter()
+            .find(|r| r.id == id)
+            .or_else(|| self.archive.iter().find(|r| r.id == id))
+    }
+
+    /// Expires a mock-origin live report via the normal domain event (never touches user reports).
+    pub fn expire_mock_report(&mut self, id: &str, now: DateTime<Utc>) -> bool {
+        let Some(i) = self
+            .reports
+            .iter()
+            .position(|r| r.id == id && r.origin == Origin::Mock)
+        else {
+            return false;
+        };
+        let mut r = self.reports.remove(i);
+        r.status = ReportStatus::Expired;
+        self.verification.forget(&r.id);
+        let ev = DomainEvent::LaporanKedaluwarsa {
+            id: r.id.clone(),
+            category: r.category,
+            disputed: false,
+        };
+        self.archive_report(r);
+        self.emit(ev, now);
+        true
+    }
+
+    /// Expires all live mock-origin reports of the given category.
+    pub fn expire_mock_reports_by_category(
+        &mut self,
+        category: Category,
+        now: DateTime<Utc>,
+    ) -> usize {
+        let ids: Vec<String> = self
+            .reports
+            .iter()
+            .filter(|r| r.origin == Origin::Mock && r.category == category)
+            .map(|r| r.id.clone())
+            .collect();
+        let mut n = 0;
+        for id in ids {
+            if self.expire_mock_report(&id, now) {
+                n += 1;
+            }
+        }
+        n
+    }
+
     fn persist_report(&mut self, r: &Report) {
         if r.origin == Origin::User {
             self.outbox.push(PersistOp::UpsertReport(r.clone()));
@@ -679,8 +729,25 @@ impl Engine {
         })
     }
 
-    /// One scheduler tick: the mock generator acts (if enabled), then rules settle.
+    pub fn mock_tick_interval_ms(&self) -> Option<u64> {
+        if !self.mock_enabled {
+            return None;
+        }
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.mock.as_ref().map(|g| g.tick_interval_ms())
+    }
+
+    /// One scheduler tick: the mock generator acts (if enabled and not paused), then rules settle.
     pub fn tick(&self, now: DateTime<Utc>) {
+        if self.mock_enabled {
+            let paused = {
+                let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                inner.mock.as_ref().is_some_and(|g| g.is_paused())
+            };
+            if paused {
+                return;
+            }
+        }
         self.write(now, |i| {
             if let Some(g) = i.mock.as_mut() {
                 g.tick(&mut i.world, now);

@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: KotaSiaga Smart City API
-  version: 1.1.0
+  version: 1.2.0
   license:
     name: For coursework (TST x PWAM, ITB); test data only
     url: https://2bintang1hati.stei.site/api/docs
@@ -17,6 +17,8 @@ info:
     breaking change needs a new major version and notice to Tourism (JelajahLokal) and Health
     (DonorKita) first. v1.1.0 (2026-11-28, additive): STB server URL, optional `upstream` in
     `POST /_mock/scenario`, partner examples in JelajahLokal / DonorKita's real formats.
+    v1.2.0 (2026-12-08, additive): controllable demo mock endpoints (`/_mock/control`,
+    `/_mock/step`, `/_mock/inputs/*`) and expanded `MockState` fields.
 
     The KotaSiaga mobile app does not call this API directly: it goes through the off-STB
     Layanan Integrasi at `https://kotasiaga-int.arkk.dev/api` (see README.txt), which combines this
@@ -696,6 +698,289 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /_mock/control:
+    post:
+      tags: [mock]
+      summary: Pause/resume simulator and toggle random faults, auto rain, or tick interval
+      operationId: updateMockControl
+      security:
+        - ApiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                paused: { type: boolean }
+                auto_faults: { type: boolean }
+                auto_rain: { type: boolean }
+                tick_interval_ms: { type: integer, minimum: 1000, maximum: 60000 }
+      responses:
+        '200':
+          description: Updated generator state
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data: { $ref: '#/components/schemas/MockState' }
+                  meta: { $ref: '#/components/schemas/Meta' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /_mock/step:
+    post:
+      tags: [mock]
+      summary: Advance simulator deterministically by N ticks (works while paused)
+      operationId: stepMock
+      security:
+        - ApiKey: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                steps: { type: integer, minimum: 1, maximum: 50, default: 1 }
+      responses:
+        '200':
+          description: State after advancing
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data: { $ref: '#/components/schemas/MockState' }
+                  meta: { $ref: '#/components/schemas/Meta' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /_mock/inputs/weather:
+    post:
+      tags: [mock]
+      summary: Set raw weather simulator inputs (feeds real risk scoring)
+      operationId: setMockWeather
+      security:
+        - ApiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rain_mm_h]
+              properties:
+                rain_mm_h: { type: number, minimum: 0, maximum: 60 }
+                temperature_offset_c: { type: number, minimum: -10, maximum: 10 }
+                clear_storm: { type: boolean, default: false }
+                storm:
+                  type: object
+                  nullable: true
+                  required: [lat, lon]
+                  properties:
+                    lat: { type: number, format: double }
+                    lon: { type: number, format: double }
+                    radius_m: { type: number, minimum: 500, maximum: 10000, default: 2000 }
+                    peak_mm_h: { type: number, minimum: 0, maximum: 60, default: 40 }
+                    duration_s: { type: integer, minimum: 30, maximum: 3600, default: 120 }
+      responses:
+        '200':
+          description: Updated generator state
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data: { $ref: '#/components/schemas/MockState' }
+                  meta: { $ref: '#/components/schemas/Meta' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /_mock/inputs/report:
+    post:
+      tags: [mock]
+      summary: Inject a raw citizen report in waiting state
+      operationId: injectMockReport
+      security:
+        - ApiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [category, lat, lon]
+              properties:
+                category: { $ref: '#/components/schemas/ReportCategory' }
+                lat: { type: number, format: double }
+                lon: { type: number, format: double }
+                severity: { type: integer, minimum: 1, maximum: 3, default: 2 }
+                description: { type: string, maxLength: 500 }
+      responses:
+        '201':
+          description: Report injected in waiting state
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: object
+                    required: [report_id, status, report, state]
+                    properties:
+                      report_id: { type: string }
+                      status: { $ref: '#/components/schemas/ReportStatus' }
+                      report: { $ref: '#/components/schemas/Report' }
+                      state: { $ref: '#/components/schemas/MockState' }
+                  meta: { $ref: '#/components/schemas/Meta' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /_mock/inputs/report/{id}/vote:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      tags: [mock]
+      summary: Inject simulated confirm or dispute votes through the real verification pipeline
+      operationId: injectMockReportVote
+      security:
+        - ApiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [vote]
+              properties:
+                vote: { type: string, enum: [confirm, dispute] }
+                count: { type: integer, minimum: 1, maximum: 20, default: 1 }
+      responses:
+        '200':
+          description: Votes applied
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: object
+                    required: [report_id, votes_applied, status, confirm_count, dispute_count, state]
+                    properties:
+                      report_id: { type: string }
+                      votes_applied: { type: integer, minimum: 0 }
+                      status: { $ref: '#/components/schemas/ReportStatus' }
+                      confirm_count: { type: integer, minimum: 0 }
+                      dispute_count: { type: integer, minimum: 0 }
+                      state: { $ref: '#/components/schemas/MockState' }
+                  meta: { $ref: '#/components/schemas/Meta' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /_mock/inputs/disaster:
+    post:
+      tags: [mock]
+      summary: Inject or clear a disaster signal, road closure, or crowd spike
+      operationId: injectMockDisaster
+      security:
+        - ApiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                action: { type: string, enum: [inject, clear], default: inject }
+                kind:
+                  type: string
+                  enum: [flood, earthquake, fire, haze, wind, volcano, road_closure, event_crowd]
+                  default: flood
+                lat: { type: number, format: double }
+                lon: { type: number, format: double }
+                id: { type: string, description: Target signal or report ID when action is clear }
+                duration_s: { type: integer, minimum: 30, maximum: 3600, default: 300 }
+      responses:
+        '200':
+          description: Disaster or hazard input updated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: object
+                    required: [action, state]
+                    properties:
+                      action: { type: string, enum: [inject, clear] }
+                      id: { type: string, nullable: true }
+                      kind: { type: string, nullable: true }
+                      cleared: { type: integer, minimum: 0 }
+                      state: { $ref: '#/components/schemas/MockState' }
+                  meta: { $ref: '#/components/schemas/Meta' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /_mock/inputs/upstream:
+    post:
+      tags: [mock]
+      summary: Deterministically toggle upstream fault flags
+      operationId: setMockUpstream
+      security:
+        - ApiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [upstream, down]
+              properties:
+                upstream:
+                  type: string
+                  enum: [open_meteo, petabencana, osrm, tourism, health, all]
+                down: { type: boolean }
+                duration_s: { type: integer, minimum: 5, maximum: 3600, default: 3600 }
+      responses:
+        '200':
+          description: Updated generator state
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data: { $ref: '#/components/schemas/MockState' }
+                  meta: { $ref: '#/components/schemas/Meta' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
 components:
   securitySchemes:
     ApiKey:
@@ -1097,6 +1382,40 @@ components:
         risk_level: { $ref: '#/components/schemas/RiskLevel' }
         rain_mm_h: { type: number, minimum: 0 }
 
+    MockStormSummary:
+      type: object
+      required: [lat, lon, radius_m, peak_mm_h, ends_at]
+      properties:
+        lat: { type: number, format: double }
+        lon: { type: number, format: double }
+        radius_m: { type: number }
+        peak_mm_h: { type: number }
+        ends_at: { type: string, format: date-time }
+
+    MockWeatherSummary:
+      type: object
+      required: [rain_mm_h, temperature_offset_c]
+      properties:
+        rain_mm_h: { type: number, minimum: 0, maximum: 60 }
+        temperature_offset_c: { type: number }
+        storm:
+          allOf:
+            - $ref: '#/components/schemas/MockStormSummary'
+          nullable: true
+
+    InjectedReportSummary:
+      type: object
+      required: [id, category, status, lat, lon, severity, confirm_count, dispute_count]
+      properties:
+        id: { type: string }
+        category: { $ref: '#/components/schemas/ReportCategory' }
+        status: { $ref: '#/components/schemas/ReportStatus' }
+        lat: { type: number, format: double }
+        lon: { type: number, format: double }
+        severity: { type: integer, minimum: 1, maximum: 3 }
+        confirm_count: { type: integer, minimum: 0 }
+        dispute_count: { type: integer, minimum: 0 }
+
     MockState:
       type: object
       required: [seed, tick_seconds, time_scale, tick]
@@ -1105,9 +1424,21 @@ components:
         tick_seconds: { type: integer }
         time_scale: { type: integer }
         tick: { type: integer, format: int64 }
+        tick_count: { type: integer, format: int64 }
+        tick_interval_ms: { type: integer, format: int64 }
+        paused: { type: boolean }
+        auto_faults: { type: boolean }
+        auto_rain: { type: boolean }
         active_scenario: { type: string, nullable: true }
         live_reports: { type: integer }
         active_disasters: { type: integer }
         upstreams_down:
           type: array
           items: { type: string }
+        weather: { $ref: '#/components/schemas/MockWeatherSummary' }
+        active_disaster_signals:
+          type: array
+          items: { $ref: '#/components/schemas/DisasterSignal' }
+        recent_injected_reports:
+          type: array
+          items: { $ref: '#/components/schemas/InjectedReportSummary' }
