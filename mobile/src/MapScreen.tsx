@@ -39,7 +39,7 @@ export function MapScreen() {
   const half = Math.max(peek + 40, Math.round(containerHeight * 0.5));
   const full = Math.max(half + 40, containerHeight - top);
   const snapPoints = [peek, half, full];
-  const sheetTop = useSharedValue(containerHeight - peek);
+  const sheetTop = useSharedValue(containerHeight);
 
   const onRootLayout = useCallback((e: LayoutChangeEvent) => {
     const h = e.nativeEvent.layout.height;
@@ -75,12 +75,12 @@ export function MapScreen() {
 
   const showChips = snap < 2 && !NO_CHIPS.has(view);
   const showControls = snap < 2 && CONTROLS.has(view) && !(view === 'home' && snap > 0);
-  const toastStyle = useAnimatedStyle(() => ({ bottom: Math.max(0, containerHeight - sheetTop.value) + 8 }), [containerHeight]);
+  const toastStyle = useAnimatedStyle(() => ({ bottom: Math.max(0, containerHeight - sheetTop.value) + 8 }));
 
   return (
     <View style={styles.root} onLayout={onRootLayout}>
       <StatusBar style="dark" />
-      <KsMap sheetHalfPx={half} sheetPeekPx={132 + insets.bottom} />
+      <KsMap sheetHalfPx={half} sheetPeekPx={132 + insets.bottom} containerHeight={containerHeight} />
 
       {view === 'pick_location' ? (
         <View pointerEvents="none" style={[styles.crosshair, { top: (containerHeight - peek) / 2 - 40 }]} accessibilityElementsHidden>

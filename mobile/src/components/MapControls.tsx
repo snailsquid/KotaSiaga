@@ -29,7 +29,7 @@ export function MapControls({
 }) {
   const s = useStore();
   const follow = useRef(false);
-  const style = useAnimatedStyle(() => ({ bottom: Math.max(0, containerHeight - sheetTop.value) + 16 }), [containerHeight]);
+  const style = useAnimatedStyle(() => ({ bottom: Math.max(0, containerHeight - sheetTop.value) + 16 }));
 
   if (!visible) return null;
 
@@ -88,7 +88,7 @@ const LAYER_ROWS: { key: keyof Layers; label: string; unavailable?: boolean }[] 
 /** "Lapisan" card over the map, not the main sheet (spec §4.4). Closes on tap outside. */
 export function LayersMenu({ sheetTop, containerHeight, onClose }: { sheetTop: SharedValue<number>; containerHeight: number; onClose: () => void }) {
   const s = useStore();
-  const style = useAnimatedStyle(() => ({ bottom: Math.max(0, containerHeight - sheetTop.value) + 16 + 60 }), [containerHeight]);
+  const style = useAnimatedStyle(() => ({ bottom: Math.max(0, containerHeight - sheetTop.value) + 16 + 60 }));
   return (
     <>
       <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Tutup lapisan peta" />
