@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { BackHandler, StyleSheet, View, useWindowDimensions, type TextInputInstance } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { BackHandler, StyleSheet, View, useWindowDimensions, type LayoutChangeEvent, type TextInputInstance } from 'react-native';
 import { Snackbar } from 'react-native-paper';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
@@ -22,12 +22,13 @@ const CONTROLS = new Set(['home', 'report', 'route', 'route_detail', 'dup', 'pla
 export function MapScreen() {
   const s = useStore();
   const insets = useSafeAreaInsets();
-  const { height } = useWindowDimensions();
+  const { height: windowHeight } = useWindowDimensions();
+  const [measuredHeight, setMeasuredHeight] = useState<number | null>(null);
+  const containerHeight = measuredHeight ?? windowHeight;
   const [query, setQuery] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
   const [layersOpen, setLayersOpen] = useState(false);
   const searchRef = useRef<TextInputInstance>(null);
-  const sheetTop = useSharedValue(height);
   const view = s.nav.current.view;
   const snap = s.nav.current.snap;
   const verify = useVerifyTarget();
@@ -35,9 +36,15 @@ export function MapScreen() {
   // Sheet heights (spec §3.1): peek ~ one summary line, half ~45-50 %, full = just under the search bar.
   const top = insets.top + 8 + SEARCH_BAR_HEIGHT + 8;
   const peek = (view === 'home' && verify ? 316 : view === 'pick_location' ? 196 : 132) + insets.bottom;
-  const half = Math.max(peek + 40, Math.round(height * 0.5));
-  const full = Math.max(half + 40, height - top);
+  const half = Math.max(peek + 40, Math.round(containerHeight * 0.5));
+  const full = Math.max(half + 40, containerHeight - top);
   const snapPoints = [peek, half, full];
+  const sheetTop = useSharedValue(containerHeight);
+
+  const onRootLayout = useCallback((e: LayoutChangeEvent) => {
+    const h = e.nativeEvent.layout.height;
+    if (h > 0) setMeasuredHeight((prev) => (prev === h ? prev : h));
+  }, []);
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -68,15 +75,15 @@ export function MapScreen() {
 
   const showChips = snap < 2 && !NO_CHIPS.has(view);
   const showControls = snap < 2 && CONTROLS.has(view) && !(view === 'home' && snap > 0);
-  const toastStyle = useAnimatedStyle(() => ({ bottom: Math.max(0, height - sheetTop.value) + 8 }));
+  const toastStyle = useAnimatedStyle(() => ({ bottom: Math.max(0, containerHeight - sheetTop.value) + 8 }));
 
   return (
-    <View style={styles.root}>
+    <View style={styles.root} onLayout={onRootLayout}>
       <StatusBar style="dark" />
-      <KsMap sheetHalfPx={half} sheetPeekPx={132 + insets.bottom} />
+      <KsMap sheetHalfPx={half} sheetPeekPx={132 + insets.bottom} containerHeight={containerHeight} />
 
       {view === 'pick_location' ? (
-        <View pointerEvents="none" style={[styles.crosshair, { top: (height - peek) / 2 - 40 }]} accessibilityElementsHidden>
+        <View pointerEvents="none" style={[styles.crosshair, { top: (containerHeight - peek) / 2 - 40 }]} accessibilityElementsHidden>
           <MaterialCommunityIcons name="map-marker" size={44} color={theme.colors.error} />
         </View>
       ) : null}
@@ -88,8 +95,8 @@ export function MapScreen() {
         </View>
       ) : null}
 
-      <MapControls sheetTop={sheetTop} visible={showControls} showLapor={view === 'home' && snap === 0} layersOpen={layersOpen} onToggleLayers={() => setLayersOpen((v) => !v)} />
-      {layersOpen && showControls ? <LayersMenu sheetTop={sheetTop} onClose={() => setLayersOpen(false)} /> : null}
+      <MapControls sheetTop={sheetTop} containerHeight={containerHeight} visible={showControls} showLapor={view === 'home' && snap === 0} layersOpen={layersOpen} onToggleLayers={() => setLayersOpen((v) => !v)} />
+      {layersOpen && showControls ? <LayersMenu sheetTop={sheetTop} containerHeight={containerHeight} onClose={() => setLayersOpen(false)} /> : null}
 
       <SheetHost snapPoints={snapPoints} sheetTop={sheetTop} query={query} />
 

@@ -47,7 +47,7 @@ export { DISASTER_LABEL };
 
 const ll = (p: Point): LatLon => [p.lat, p.lon];
 
-export function KsMap({ sheetHalfPx, sheetPeekPx = 132 }: { sheetHalfPx: number; sheetPeekPx?: number }) {
+export function KsMap({ sheetHalfPx, sheetPeekPx = 132, containerHeight }: { sheetHalfPx: number; sheetPeekPx?: number; containerHeight?: number }) {
   const {
     data,
     layers,
@@ -83,7 +83,8 @@ export function KsMap({ sheetHalfPx, sheetPeekPx = 132 }: { sheetHalfPx: number;
   const [reduceMotion, setReduceMotion] = useState(false);
   const seenReports = useRef<Set<string> | null>(null);
   const handlers = useRef(new Map<string, () => void>());
-  const { width, height } = useWindowDimensions();
+  const { width, height: windowHeight } = useWindowDimensions();
+  const height = containerHeight ?? windowHeight;
   const view = nav.current.view;
 
   useEffect(() => {
