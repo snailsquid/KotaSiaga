@@ -96,8 +96,8 @@ volta) runs `npm ci`, `npm run typecheck` and `npm test -- --ci`.
 `preview` and `production` (`android.buildType: apk`, internal distribution). App id:
 `id.kotasiaga.mobile` (`app.json`).
 
-The map is **Leaflet in `react-native-webview`** with OpenStreetMap data (CARTO Voyager raster
-tiles, falling back to `tile.openstreetmap.org`; attribution "© OpenStreetMap contributors © CARTO").
+The map is **Leaflet in `react-native-webview`** with OpenStreetMap raster tiles
+(`tile.openstreetmap.org`; attribution "© OpenStreetMap contributors").
 **No Google Maps API key is needed.** Leaflet JS/CSS is inlined from the `leaflet` npm package into
 `src/map/leafletAsset.ts` (`npm run gen:leaflet`), so the map never depends on a JS CDN. All map
 code lives in `src/map/`: `KsMap.tsx` builds a plain-data scene, `bridge.ts` holds the message

@@ -109,11 +109,10 @@ describe('bridge serialization, escaping, and helpers', () => {
     expect(isInitialDocumentUrl('https://evil.example')).toBe(false);
     expect(isAllowedAttributionUrl('https://www.openstreetmap.org/copyright')).toBe(true);
     expect(isAllowedAttributionUrl('https://openstreetmap.org/copyright')).toBe(true);
-    expect(isAllowedAttributionUrl('https://carto.com/attributions')).toBe(true);
-    expect(isAllowedAttributionUrl('https://sub.carto.com/legal')).toBe(true);
     expect(isAllowedAttributionUrl('http://www.openstreetmap.org/copyright')).toBe(false);
     expect(isAllowedAttributionUrl('https://evil-openstreetmap.org')).toBe(false);
-    expect(isAllowedAttributionUrl('https://carto.com.evil.com')).toBe(false);
+    expect(isAllowedAttributionUrl('https://openstreetmap.org.evil.com')).toBe(false);
+    expect(isAllowedAttributionUrl('https://carto.com/attributions')).toBe(false);
     expect(isAllowedAttributionUrl('javascript:alert(1)')).toBe(false);
     expect(isAllowedAttributionUrl('not a url')).toBe(false);
   });
@@ -126,7 +125,8 @@ describe('bridge serialization, escaping, and helpers', () => {
     expect(html).not.toContain('tap: false');
     expect(html).toContain('.leaflet-marker-icon, .leaflet-control');
     expect(html.replace(inlineScript(LEAFLET_JS), '')).not.toMatch(/innerHTML|insertAdjacentHTML|document\.write|unpkg|cdnjs|jsdelivr/);
-    expect(html).toContain('basemaps.cartocdn.com/rastertiles/voyager');
+    expect(html).toContain('tile.openstreetmap.org/{z}/{x}/{y}.png');
+    expect(html).not.toContain('cartocdn.com');
     expect(html).toContain('OpenStreetMap');
     const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
     expect(scripts).toHaveLength(3);
