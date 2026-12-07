@@ -1,25 +1,22 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, StyleSheet, View, useWindowDimensions } from 'react-native';
-import MapView, { Circle, Marker, Polygon, Polyline, type Region } from 'react-native-maps';
-import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { Text } from 'react-native-paper';
+import { AccessibilityInfo, StyleSheet, useWindowDimensions } from 'react-native';
+import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import type { Point } from '../api/types';
-import { config } from '../config';
 import { CATEGORIES } from '../domain/categories';
 import { RISK_LABEL } from '../domain/risk';
-import { circlePolygon, toLatLng } from '../domain/geo';
+import { circlePolygon, distanceM } from '../domain/geo';
 import { spokenDistance } from '../domain/format';
 import { isActive, matchesFilter, placeLabel, useStore } from '../state/AppStore';
 import { riskColors, theme } from '../theme/theme';
-import { ClusterBubble, PointMarker, ReportPin } from './PinView';
+import { clusterBubble, pointMarker, reportPin } from './PinView';
 import { riskZones, roadStretches, zoneLabels } from './riskShapes';
-import { distanceM } from '../domain/geo';
 import { MOCK_ME } from '../api/mock/MockBackend';
+import { parseMapEvent, rgba, toInjection, zoomForRegion, type LatLon, type MapCommand, type Mark, type Region, type Scene, type Shape } from './bridge';
+import { TILE_BASE_URL, buildMapHtml } from './mapHtml';
 
 const BANDUNG: Region = { latitude: MOCK_ME.lat, longitude: MOCK_ME.lon, latitudeDelta: 0.03, longitudeDelta: 0.03 };
-const CITY_DELTA = 0.09; // zoomed out: hide risk, group pins (spec §4.2)
-const STREET_DELTA = 0.035; // zoomed in: labels and single pins
-// Soft edge: three stacked translucent rings, no stroke (spec §12b.1)
+const CITY_DELTA = 0.09;
+const STREET_DELTA = 0.035;
 const FEATHER = [
   { r: 470, a: 0.1 },
   { r: 370, a: 0.1 },
@@ -36,63 +33,60 @@ const DISASTER_LABEL: Record<string, string> = {
 };
 export { DISASTER_LABEL };
 
-function rgba(hex: string, a: number) {
-  const n = parseInt(hex.slice(1), 16);
-  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
-}
+const ll = (p: Point): LatLon => [p.lat, p.lon];
 
 export function KsMap({ sheetHalfPx }: { sheetHalfPx: number }) {
   const s = useStore();
   const { data, layers, filters, nav } = s;
-  const ref = useRef<MapView>(null);
+  const web = useRef<{ injectJavaScript: (js: string) => void; reload: () => void } | null>(null);
+  const ready = useRef(false);
   const [region, setRegion] = useState<Region>(BANDUNG);
   const regionRef = useRef(region);
   regionRef.current = region;
   const lastOverlayPress = useRef(0);
   const lastLive = useRef(0);
-  const reduceMotion = useRef(false);
+  const [reduceMotion, setReduceMotion] = useState(false);
   const seenReports = useRef<Set<string> | null>(null);
-  const { height } = useWindowDimensions();
+  const handlers = useRef(new Map<string, () => void>());
+  const { width, height } = useWindowDimensions();
   const view = nav.current.view;
 
   useEffect(() => {
-    AccessibilityInfo.isReduceMotionEnabled().then((v) => (reduceMotion.current = v));
+    AccessibilityInfo.isReduceMotionEnabled().then(setReduceMotion);
   }, []);
 
-  // ---------------------------------------------------------------- camera API for the rest of the app
+  const send = useCallback((cmd: MapCommand) => {
+    if (ready.current) web.current?.injectJavaScript(toInjection(cmd));
+  }, []);
+
+  const goTo = useCallback(
+    (r: Region) => send({ type: 'view', lat: r.latitude, lon: r.longitude, zoom: zoomForRegion(r, width, height), animate: !reduceMotion }),
+    [send, width, height, reduceMotion],
+  );
+
+  const html = useMemo(() => buildMapHtml({ lat: BANDUNG.latitude, lon: BANDUNG.longitude, zoom: zoomForRegion(BANDUNG, width, height) }), []); // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
     s.mapApi.current = {
       flyTo: (p: Point, zoomIn = true) => {
         const r = regionRef.current;
         const delta = zoomIn ? Math.min(r.latitudeDelta, 0.014) : r.latitudeDelta;
-        // Put the item in the middle of the map area left above a half-height sheet (spec §4.3).
         const shift = (sheetHalfPx / height / 2) * delta;
-        ref.current?.animateToRegion(
-          { latitude: p.lat - shift, longitude: p.lon, latitudeDelta: delta, longitudeDelta: delta * (r.longitudeDelta / r.latitudeDelta) },
-          reduceMotion.current ? 0 : 450,
-        );
+        goTo({ latitude: p.lat - shift, longitude: p.lon, latitudeDelta: delta, longitudeDelta: delta * (r.longitudeDelta / r.latitudeDelta) });
       },
-      fit: (points: Point[]) => {
-        ref.current?.fitToCoordinates(points.map(toLatLng), {
-          edgePadding: { top: 140, right: 48, bottom: sheetHalfPx + 32, left: 48 },
-          animated: !reduceMotion.current,
-        });
-      },
+      fit: (points: Point[]) => send({ type: 'fit', pts: points.map(ll), pad: [140, 48, sheetHalfPx + 32, 48], animate: !reduceMotion }),
       center: () => ({ lat: regionRef.current.latitude, lon: regionRef.current.longitude }),
     };
-  }, [s.mapApi, sheetHalfPx, height]);
+  }, [s.mapApi, sheetHalfPx, height, goTo, send, reduceMotion]);
 
-  // ---------------------------------------------------------------- derived layers
   const zoomedOut = region.latitudeDelta > CITY_DELTA;
   const streetLevel = region.latitudeDelta <= STREET_DELTA;
 
   const zones = useMemo(() => riskZones(data.cells), [data.cells]);
   const stretches = useMemo(() => roadStretches(zones), [zones]);
   const labels = useMemo(() => zoneLabels(zones, data.cells, data.reports, data.disasters), [zones, data.cells, data.reports, data.disasters]);
-
   const visibleReports = useMemo(() => data.reports.filter((r) => isActive(r) && matchesFilter(r, filters)), [data.reports, filters]);
 
-  // Which pins are new since the last render (for the pop).
   const newIds = useMemo(() => {
     const prev = seenReports.current;
     const next = new Set(visibleReports.map((r) => r.id));
@@ -102,7 +96,7 @@ export function KsMap({ sheetHalfPx }: { sheetHalfPx: number }) {
     return fresh;
   }, [visibleReports]);
 
-  const selectedId = view === 'report' ? (nav.current as any).id : view === 'dup' ? (nav.current as any).dupId : null;
+  const selectedId: string | null = view === 'report' ? (nav.current as any).id : view === 'dup' ? (nav.current as any).dupId : null;
 
   const clusters = useMemo(() => {
     if (region.latitudeDelta <= STREET_DELTA) return null;
@@ -120,297 +114,210 @@ export function KsMap({ sheetHalfPx }: { sheetHalfPx: number }) {
     return [...groups.values()].map((g) => ({ lat: g.lat / g.ids.length, lon: g.lon / g.ids.length, ids: g.ids }));
   }, [visibleReports, region.latitudeDelta, zoomedOut, selectedId]);
 
-  const markOverlay = () => (lastOverlayPress.current = Date.now());
-
-  const openCell = useCallback(
-    (cellId: string, at: Point) => {
-      markOverlay();
-      s.go({ view: 'cell', cellId, at });
-    },
-    [s],
-  );
-
-  // ---------------------------------------------------------------- route + destination
   const routeView = view === 'route' || view === 'route_detail' ? (nav.current as any) : null;
   const placeView = view === 'place' ? (nav.current as any).place : routeView ? routeView.dest : null;
   const routeResult = routeView ? s.routes.result : null;
   const selectedRoute = routeView ? (routeView.view === 'route_detail' ? routeView.routeId : routeView.selected ?? routeResult?.recommended_id) : null;
-
   const addMode = view === 'subscriptions' && (nav.current as any).add;
   const pickMode = view === 'pick_location';
 
-  return (
-    <MapView
-      ref={ref}
-      style={StyleSheet.absoluteFill}
-      initialRegion={BANDUNG}
-      showsUserLocation={s.location === 'granted' && config.useDeviceLocation}
-      showsMyLocationButton={false}
-      showsCompass={false}
-      toolbarEnabled={false}
-      showsPointsOfInterests={false}
-      rotateEnabled
-      onRegionChange={(r) => {
-        // Live circle / picker label while panning, throttled so the whole UI does not re-render every frame.
+  const scene = useMemo<Scene>(() => {
+    const h = new Map<string, () => void>();
+    const shapes: Shape[] = [];
+    const marks: Mark[] = [];
+    const on = (id: string, fn: () => void) => {
+      h.set(id, () => {
+        lastOverlayPress.current = Date.now();
+        fn();
+      });
+      return id;
+    };
+    const openCell = (cellId: string, at: Point) => s.go({ view: 'cell', cellId, at });
+
+    if (layers.risk && !zoomedOut) {
+      for (const z of zones) {
+        FEATHER.forEach((f, k) =>
+          shapes.push({
+            t: 'poly',
+            id: k === 0 ? on(`cell:${z.cellId}`, () => openCell(z.cellId, z.center)) : undefined,
+            pts: circlePolygon(z.center, f.r, 24).map((p) => [p.latitude, p.longitude]),
+            fill: rgba(riskColors[z.level].line, f.a),
+          }),
+        );
+      }
+    }
+    if (layers.disasters) {
+      for (const d of data.disasters) {
+        if (d.status !== 'active') continue;
+        shapes.push({ t: 'circle', c: ll(d), r: 700, fill: 'rgba(186,26,26,0.12)', stroke: 'rgba(186,26,26,0.5)', sw: 1 });
+        marks.push({
+          kind: 'disaster',
+          id: on(`dis:${d.id}`, () => {
+            s.go({ view: 'disaster', id: d.id });
+            s.mapApi.current?.flyTo(d, false);
+          }),
+          lat: d.lat,
+          lon: d.lon,
+          z: 18,
+          label: `Sinyal bencana ${DISASTER_LABEL[d.type] ?? d.type}, aktif`,
+        });
+      }
+    }
+    if (layers.risk && !zoomedOut) {
+      for (const st of stretches) shapes.push({ t: 'line', pts: st.coords.map((p) => [p.latitude, p.longitude]), color: riskColors[st.level].line, width: 6 });
+    }
+    if (layers.risk && streetLevel) {
+      for (const l of labels) {
+        const c = riskColors[l.level];
+        marks.push({ kind: 'chip', id: on(`chip:${l.key}`, () => openCell(l.cellId, l.at)), lat: l.at.lat, lon: l.at.lon, z: 12, text: l.text, bg: c.container, fg: c.onContainer, label: `Area ${l.text}` });
+      }
+    }
+    if (routeResult) {
+      for (const r of [...routeResult.routes].sort((a) => (a.id === selectedRoute ? 1 : -1))) {
+        const sel = r.id === selectedRoute;
+        shapes.push({
+          t: 'line',
+          id: on(`route:${r.id}`, () => {
+            if (routeView?.view === 'route') s.dispatch({ type: 'patch', patch: { selected: r.id } as any });
+          }),
+          pts: r.geometry.coordinates.map(([lon, lat]) => [lat, lon] as LatLon),
+          color: sel ? theme.colors.primary : '#9CBDE0',
+          width: sel ? 7 : 5,
+        });
+      }
+    }
+    const pin = (id: string, isNew: boolean, selected: boolean) => {
+      const r = data.reports.find((x) => x.id === id);
+      if (!r) return;
+      const mine = s.myReports.has(r.id);
+      const verified = r.status === 'verified';
+      const conf = r.confirm_count ?? 0;
+      const status = verified ? `dipastikan ${conf} warga` : `perlu dipastikan, ${Math.min(conf, 3)} dari 3`;
+      const dist = s.me ? `, ${spokenDistance(distanceM(s.me, r))}` : '';
+      marks.push(
+        reportPin({
+          id: on(`rep:${r.id}`, () => s.openReport(r.id)),
+          lat: r.lat,
+          lon: r.lon,
+          icon: CATEGORIES[r.category].icon,
+          variant: mine ? 'mine' : verified ? 'verified' : 'waiting',
+          selected,
+          isNew,
+          label: `Laporan ${CATEGORIES[r.category].label.toLowerCase()}, ${status}${dist}`,
+        }),
+      );
+    };
+    if (layers.reports) {
+      if (clusters) {
+        clusters.forEach((g, i) => {
+          if (g.ids.length === 1) return pin(g.ids[0], newIds.has(g.ids[0]), false);
+          const id = on(`clu:${i}:${g.ids.length}`, () => {
+            const r = regionRef.current;
+            goTo({ latitude: g.lat, longitude: g.lon, latitudeDelta: r.latitudeDelta / 3, longitudeDelta: r.longitudeDelta / 3 });
+          });
+          marks.push(clusterBubble({ id, lat: g.lat, lon: g.lon, count: g.ids.length }));
+        });
+        if (selectedId) pin(selectedId, false, true);
+      } else {
+        for (const r of visibleReports) pin(r.id, newIds.has(r.id), r.id === selectedId);
+      }
+    }
+    if (layers.tourism) {
+      for (const p of s.points.monitor) {
+        marks.push(
+          pointMarker({
+            id: on(`tour:${p.id}`, () => s.openPlace({ id: p.id, kind: 'tourism', name: p.name, lat: p.lat, lon: p.lon })),
+            lat: p.lat,
+            lon: p.lon,
+            icon: 'camera-outline',
+            risk: p.risk_level,
+            label: `Destinasi wisata ${p.name}${p.risk_level ? `, risiko ${RISK_LABEL[p.risk_level]}` : ''}`,
+          }),
+        );
+      }
+    }
+    if (layers.donor) {
+      for (const p of s.points.destination) {
+        marks.push(
+          pointMarker({
+            id: on(`don:${p.id}`, () => s.openPlace({ id: p.id, kind: 'donor', name: p.name, address: p.address ?? undefined, lat: p.lat, lon: p.lon })),
+            lat: p.lat,
+            lon: p.lon,
+            icon: 'water',
+            risk: p.risk_level,
+            label: `Kegiatan donor darah ${p.name}${p.risk_level ? `, risiko ${RISK_LABEL[p.risk_level]}` : ''}`,
+          }),
+        );
+      }
+    }
+    if (placeView) marks.push({ kind: 'dest', lat: placeView.lat, lon: placeView.lon, z: 40, label: `Tujuan ${placeView.name}` });
+    if (addMode) shapes.push({ t: 'circle', c: ll(s.liveCenter), r: s.subRadius, fill: 'rgba(0,97,164,0.15)', stroke: theme.colors.primary, sw: 2 });
+    if (s.me) marks.push({ kind: 'me', lat: s.me.lat, lon: s.me.lon, z: 45, label: 'Lokasimu' });
+
+    handlers.current = h;
+    return { shapes, marks, reduceMotion };
+  }, [s, layers, zones, stretches, labels, zoomedOut, streetLevel, data, routeResult, selectedRoute, routeView, clusters, selectedId, newIds, visibleReports, placeView, addMode, reduceMotion, goTo]);
+
+  const sceneRef = useRef(scene);
+  sceneRef.current = scene;
+  useEffect(() => send({ type: 'scene', scene }), [scene, send]);
+
+  const onMessage = (e: WebViewMessageEvent) => {
+    const ev = parseMapEvent(e.nativeEvent.data);
+    if (!ev) return;
+    switch (ev.type) {
+      case 'ready':
+        ready.current = true;
+        send({ type: 'scene', scene: sceneRef.current });
+        break;
+      case 'move':
         if (!(addMode || pickMode) || Date.now() - lastLive.current < 120) return;
         lastLive.current = Date.now();
-        s.setLiveCenter({ lat: r.latitude, lon: r.longitude });
-      }}
-      onRegionChangeComplete={(r) => {
-        // New data for the area appears after the map stops moving (spec §4.2).
+        s.setLiveCenter({ lat: ev.lat, lon: ev.lon });
+        break;
+      case 'moveend': {
+        const r = ev.region;
         setRegion(r);
         s.setMapCenter({ lat: r.latitude, lon: r.longitude });
         s.setLiveCenter({ lat: r.latitude, lon: r.longitude });
-      }}
-      onPress={(e) => {
-        if ((e.nativeEvent as any).action === 'marker-press' || Date.now() - lastOverlayPress.current < 400) return;
-        if (addMode || pickMode) return;
-        // Tap on empty map: clear selection, back to home at peek (spec §4.3).
+        break;
+      }
+      case 'tap':
+        handlers.current.get(ev.id)?.();
+        break;
+      case 'mapTap':
+        if (Date.now() - lastOverlayPress.current < 400 || addMode || pickMode) return;
         if (view !== 'home') s.home();
         else if (nav.current.snap > 0) s.dispatch({ type: 'snap', snap: 0 });
-      }}
-      onLongPress={(e) => {
-        const p = { lat: e.nativeEvent.coordinate.latitude, lon: e.nativeEvent.coordinate.longitude };
-        const street = placeLabel(p);
-        s.openPlace({ kind: 'pin', name: street, address: `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`, lat: p.lat, lon: p.lon });
-      }}
-    >
-      {/* Risk: soft zones + colored road stretches. Only Waspada and Bahaya. Hidden when zoomed out. */}
-      {layers.risk && !zoomedOut
-        ? zones.map((z) =>
-            FEATHER.map((f, k) => (
-              <Polygon
-                key={`${z.cellId}-${k}`}
-                coordinates={circlePolygon(z.center, f.r, 24)}
-                fillColor={rgba(riskColors[z.level].line, f.a)}
-                strokeWidth={0}
-                strokeColor="transparent"
-                tappable={k === 0}
-                onPress={() => openCell(z.cellId, z.center)}
-                zIndex={1}
-              />
-            )),
-          )
-        : null}
-      {layers.risk && !zoomedOut
-        ? stretches.map((st) => (
-            <Polyline key={st.key} coordinates={st.coords} strokeColor={riskColors[st.level].line} strokeWidth={6} lineCap="round" zIndex={3} />
-          ))
-        : null}
-      {layers.risk && streetLevel
-        ? labels.map((l) => (
-            <ZoneChip key={l.key} at={l.at} level={l.level} text={l.text} onPress={() => openCell(l.cellId, l.at)} />
-          ))
-        : null}
+        break;
+      case 'longPress': {
+        const p = { lat: ev.lat, lon: ev.lon };
+        s.openPlace({ kind: 'pin', name: placeLabel(p), address: `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`, lat: p.lat, lon: p.lon });
+        break;
+      }
+    }
+  };
 
-      {/* Official disaster signals: shaded area + pin */}
-      {layers.disasters
-        ? data.disasters
-            .filter((d) => d.status === 'active')
-            .map((d) => (
-              <React.Fragment key={d.id}>
-                <Circle center={toLatLng(d)} radius={700} fillColor="rgba(186,26,26,0.12)" strokeColor="rgba(186,26,26,0.5)" strokeWidth={1} zIndex={2} />
-                <Marker
-                  coordinate={toLatLng(d)}
-                  anchor={{ x: 0.5, y: 0.5 }}
-                  onPress={() => {
-                    markOverlay();
-                    s.go({ view: 'disaster', id: d.id });
-                    s.mapApi.current?.flyTo(d, false);
-                  }}
-                  accessibilityLabel={`Sinyal bencana ${DISASTER_LABEL[d.type] ?? d.type}, aktif`}
-                  tracksViewChanges={false}
-                  zIndex={18}
-                >
-                  <View style={styles.disaster}>
-                    <MaterialCommunityIcons name="alert-octagon" size={18} color={theme.colors.onError} />
-                  </View>
-                </Marker>
-              </React.Fragment>
-            ))
-        : null}
-
-      {/* Routes: all candidates, selected on top and thicker */}
-      {routeResult
-        ? [...routeResult.routes]
-            .sort((a) => (a.id === selectedRoute ? 1 : -1))
-            .map((r) => (
-              <Polyline
-                key={r.id}
-                coordinates={r.geometry.coordinates.map(([lon, lat]) => ({ latitude: lat, longitude: lon }))}
-                strokeColor={r.id === selectedRoute ? theme.colors.primary : '#9CBDE0'}
-                strokeWidth={r.id === selectedRoute ? 7 : 5}
-                lineCap="round"
-                lineJoin="round"
-                tappable
-                zIndex={r.id === selectedRoute ? 11 : 10}
-                onPress={() => {
-                  markOverlay();
-                  if (routeView?.view === 'route') s.dispatch({ type: 'patch', patch: { selected: r.id } as any });
-                }}
-              />
-            ))
-        : null}
-
-      {/* Report pins (or count bubbles when zoomed out) */}
-      {layers.reports
-        ? clusters
-          ? clusters.map((g) =>
-              g.ids.length === 1 ? (
-                <PinFor key={g.ids[0]} id={g.ids[0]} isNew={newIds.has(g.ids[0])} selected={false} onOverlay={markOverlay} />
-              ) : (
-                <ClusterBubble
-                  key={g.ids.join('-')}
-                  lat={g.lat}
-                  lon={g.lon}
-                  count={g.ids.length}
-                  onPress={() => {
-                    markOverlay();
-                    const r = regionRef.current;
-                    ref.current?.animateToRegion(
-                      { latitude: g.lat, longitude: g.lon, latitudeDelta: r.latitudeDelta / 3, longitudeDelta: r.longitudeDelta / 3 },
-                      reduceMotion.current ? 0 : 400,
-                    );
-                  }}
-                />
-              ),
-            )
-          : visibleReports.map((r) => <PinFor key={r.id} id={r.id} isNew={newIds.has(r.id)} selected={r.id === selectedId} onOverlay={markOverlay} />)
-        : null}
-      {layers.reports && clusters && selectedId ? <PinFor id={selectedId} isNew={false} selected onOverlay={markOverlay} /> : null}
-
-      {/* Optional layers: tourism destinations and blood-donation points (default off, spec §12.12) */}
-      {layers.tourism
-        ? s.points.monitor.map((p) => (
-            <PointMarker
-              key={p.id}
-              lat={p.lat}
-              lon={p.lon}
-              icon="camera-outline"
-              risk={p.risk_level}
-              label={`Destinasi wisata ${p.name}${p.risk_level ? `, risiko ${RISK_LABEL[p.risk_level]}` : ''}`}
-              onPress={() => {
-                markOverlay();
-                s.openPlace({ id: p.id, kind: 'tourism', name: p.name, lat: p.lat, lon: p.lon });
-              }}
-            />
-          ))
-        : null}
-      {layers.donor
-        ? s.points.destination.map((p) => (
-            <PointMarker
-              key={p.id}
-              lat={p.lat}
-              lon={p.lon}
-              icon="water"
-              risk={p.risk_level}
-              label={`Kegiatan donor darah ${p.name}${p.risk_level ? `, risiko ${RISK_LABEL[p.risk_level]}` : ''}`}
-              onPress={() => {
-                markOverlay();
-                s.openPlace({ id: p.id, kind: 'donor', name: p.name, address: p.address ?? undefined, lat: p.lat, lon: p.lon });
-              }}
-            />
-          ))
-        : null}
-
-      {/* Destination marker for place and route */}
-      {placeView ? (
-        <Marker coordinate={toLatLng(placeView)} anchor={{ x: 0.5, y: 1 }} zIndex={40} tracksViewChanges={false} accessibilityLabel={`Tujuan ${placeView.name}`}>
-          <View style={{ alignItems: 'center' }}>
-            <MaterialCommunityIcons name="map-marker" size={40} color={theme.colors.error} />
-          </View>
-        </Marker>
-      ) : null}
-
-      {/* "Tambah area": circle at the map center, resizes live */}
-      {addMode ? (
-        <Circle center={toLatLng(s.liveCenter)} radius={s.subRadius} fillColor="rgba(0,97,164,0.15)" strokeColor={theme.colors.primary} strokeWidth={2} zIndex={50} />
-      ) : null}
-
-      {/* Me (mock position). With device location the native blue dot is used instead. */}
-      {s.me && !config.useDeviceLocation ? (
-        <Marker coordinate={toLatLng(s.me)} anchor={{ x: 0.5, y: 0.5 }} tracksViewChanges={false} zIndex={45} accessibilityLabel="Lokasimu">
-          <View style={styles.meRing}>
-            <View style={styles.meDot} />
-          </View>
-        </Marker>
-      ) : null}
-    </MapView>
-  );
-}
-
-function ZoneChip({ at, level, text, onPress }: { at: Point; level: 'caution' | 'danger'; text: string; onPress: () => void }) {
-  const [track, setTrack] = useState(true);
-  useEffect(() => {
-    setTrack(true);
-    const t = setTimeout(() => setTrack(false), 500);
-    return () => clearTimeout(t);
-  }, [text]);
-  const c = riskColors[level];
   return (
-    <Marker coordinate={toLatLng(at)} anchor={{ x: 0.5, y: 1.4 }} onPress={onPress} tracksViewChanges={track} zIndex={12} accessibilityLabel={`Area ${text}`}>
-      <View style={[styles.chip, { backgroundColor: c.container }]}>
-        <MaterialCommunityIcons name="alert" size={14} color={c.onContainer} />
-        <Text variant="labelSmall" style={{ color: c.onContainer }}>
-          {text}
-        </Text>
-      </View>
-    </Marker>
-  );
-}
-
-function PinFor({ id, isNew, selected, onOverlay }: { id: string; isNew: boolean; selected: boolean; onOverlay: () => void }) {
-  const s = useStore();
-  const r = s.data.reports.find((x) => x.id === id);
-  if (!r) return null;
-  const mine = s.myReports.has(r.id);
-  const verified = r.status === 'verified';
-  const variant = mine ? 'mine' : verified ? 'verified' : 'waiting';
-  const conf = r.confirm_count ?? 0;
-  const status = verified ? `dipastikan ${conf} warga` : `perlu dipastikan, ${Math.min(conf, 3)} dari 3`;
-  const dist = s.me ? `, ${spokenDistance(distanceM(s.me, r))}` : '';
-  return (
-    <ReportPin
-      key={`${id}-${variant}-${selected}`}
-      id={id}
-      lat={r.lat}
-      lon={r.lon}
-      icon={CATEGORIES[r.category].icon}
-      variant={variant}
-      selected={selected}
-      isNew={isNew}
-      label={`Laporan ${CATEGORIES[r.category].label.toLowerCase()}, ${status}${dist}`}
-      onPress={() => {
-        onOverlay();
-        s.openReport(r.id);
+    <WebView
+      ref={web as React.Ref<any>}
+      style={StyleSheet.absoluteFill}
+      source={{ html, baseUrl: TILE_BASE_URL }}
+      originWhitelist={['*']}
+      javaScriptEnabled
+      domStorageEnabled
+      onMessage={onMessage}
+      onContentProcessDidTerminate={() => web.current?.reload()}
+      onRenderProcessGone={() => web.current?.reload()}
+      onLoadStart={() => {
+        ready.current = false;
       }}
+      setSupportMultipleWindows={false}
+      allowFileAccess={false}
+      overScrollMode="never"
+      scrollEnabled={false}
+      bounces={false}
+      accessibilityLabel="Peta"
     />
   );
 }
-
-const styles = StyleSheet.create({
-  chip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    paddingVertical: 2,
-    paddingLeft: 4,
-    paddingRight: 6,
-    borderRadius: 8,
-    elevation: 2,
-  },
-  disaster: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: theme.colors.error,
-    borderWidth: 2,
-    borderColor: '#FFFFFF',
-    alignItems: 'center',
-    justifyContent: 'center',
-    elevation: 3,
-  },
-  meRing: { width: 48, height: 48, borderRadius: 24, backgroundColor: 'rgba(66,133,244,0.18)', alignItems: 'center', justifyContent: 'center' },
-  meDot: { width: 18, height: 18, borderRadius: 9, backgroundColor: '#4285F4', borderWidth: 3, borderColor: '#FFFFFF' },
-});
-

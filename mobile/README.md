@@ -96,10 +96,18 @@ volta) runs `npm ci`, `npm run typecheck` and `npm test -- --ci`.
 `preview` and `production` (`android.buildType: apk`, internal distribution). App id:
 `id.kotasiaga.mobile` (`app.json`).
 
-The map is **react-native-maps**, which uses **Google Maps on Android**: a release APK needs
-`GOOGLE_MAPS_ANDROID_API_KEY` (Maps SDK for Android, restricted to package `id.kotasiaga.mobile`
-and the build's SHA-1), or the map is an empty grey grid. Expo Go does not need it. The key is
-read at build time by `app.config.js` and never committed.
+The map is **Leaflet in `react-native-webview`** with OpenStreetMap data (CARTO Voyager raster
+tiles, falling back to `tile.openstreetmap.org`; attribution "© OpenStreetMap contributors © CARTO").
+**No Google Maps API key is needed.** Leaflet JS/CSS is inlined from the `leaflet` npm package into
+`src/map/leafletAsset.ts` (`npm run gen:leaflet`), so the map never depends on a JS CDN. All map
+code lives in `src/map/`: `KsMap.tsx` builds a plain-data scene, `bridge.ts` holds the message
+protocol and zoom/delta conversion, `mapHtml.ts` is the page running inside the WebView.
+
+To go back to Google Maps later: `npx expo install react-native-maps`, restore `src/map/KsMap.tsx`
+and `src/map/PinView.tsx` from git history before the Leaflet commit, re-add the `react-native-maps`
+config plugin with `GOOGLE_MAPS_ANDROID_API_KEY` (an `app.config.js` reading it from env), and set
+that key with `eas env:create`. Screens only use `<KsMap sheetHalfPx />`, `s.mapApi.current` and
+`DISASTER_LABEL`, so nothing outside `src/map/` changes.
 
 One-time setup (needs an Expo account):
 
@@ -107,8 +115,6 @@ One-time setup (needs an Expo account):
 cd mobile
 npx eas-cli@latest login
 npx eas-cli@latest init                       # links the project, writes extra.eas.projectId
-npx eas-cli@latest env:create --name GOOGLE_MAPS_ANDROID_API_KEY --value <key> \
-  --environment preview --environment production --visibility sensitive
 ```
 
 Build:
@@ -119,12 +125,12 @@ npx eas-cli@latest build -p android --profile preview      # APK download link a
 
 Local build without EAS (needs Android SDK + JDK 17): `npx expo prebuild -p android` then
 `cd android && ./gradlew assembleRelease` with the same env as the profile
-(`EXPO_PUBLIC_API_MODE=http`, `GOOGLE_MAPS_ANDROID_API_KEY=…`).
+(`EXPO_PUBLIC_API_MODE=http`).
 
 ## Stack
 
 Expo SDK 58, React Native Paper (Material Design 3, scheme from seed `#0061A4`; risk colors are
-the only MD3 custom colors), MaterialCommunityIcons via `@expo/vector-icons`, react-native-maps,
+the only MD3 custom colors), MaterialCommunityIcons via `@expo/vector-icons`, Leaflet + react-native-webview (OSM tiles),
 @gorhom/bottom-sheet (+ reanimated, gesture-handler, worklets), expo-auth-session,
 expo-web-browser, expo-secure-store, expo-location. Tests: Jest + jest-expo.
 
