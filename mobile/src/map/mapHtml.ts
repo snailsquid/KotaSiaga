@@ -2,7 +2,11 @@ import { LEAFLET_CSS, LEAFLET_JS } from './leafletAsset';
 import { inlineScript, inlineStyle } from './bridge';
 
 export const TILE_BASE_URL = 'https://kotasiaga-int.arkk.dev';
-export const ORIGIN_WHITELIST = [TILE_BASE_URL, 'about:blank'];
+// Route all navigation requests through onShouldStartLoadWithRequest so
+// isInitialDocumentUrl and isAllowedAttributionUrl are enforced at runtime
+// (react-native-webview opens non-whitelisted URLs via Linking.openURL before
+// invoking onShouldStartLoadWithRequest).
+export const ORIGIN_WHITELIST = ['*'];
 
 export function isInitialDocumentUrl(url: string): boolean {
   return url === TILE_BASE_URL || url === `${TILE_BASE_URL}/` || url === 'about:blank';
@@ -47,7 +51,21 @@ const SCRIPT = String.raw`
   L.control.attribution({ position: 'bottomleft', prefix: false }).addTo(map);
   var ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
   var osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: ATTR }).addTo(map);
-  window.addEventListener('online', function () { osm.redraw(); });
+  var retryTimer = null, retryCount = 0;
+  osm.on('tileerror', function () {
+    if (retryTimer || retryCount >= 3) return;
+    var delay = 3000 * Math.pow(2, retryCount);
+    retryCount++;
+    retryTimer = setTimeout(function () { retryTimer = null; osm.redraw(); }, delay);
+  });
+  osm.on('tileload', function () {
+    if (!retryTimer) retryCount = 0;
+  });
+  window.addEventListener('online', function () {
+    if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+    retryCount = 0;
+    osm.redraw();
+  });
 
   var shapes = L.layerGroup().addTo(map);
   var marks = L.layerGroup().addTo(map);

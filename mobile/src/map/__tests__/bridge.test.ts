@@ -100,7 +100,7 @@ describe('bridge serialization, escaping, and helpers', () => {
     expect(rgba('#BA1A1A', 0.1)).toBe('rgba(186,26,26,0.1)');
   });
   it('validates initial document and attribution URLs', () => {
-    expect(ORIGIN_WHITELIST).toEqual([TILE_BASE_URL, 'about:blank']);
+    expect(ORIGIN_WHITELIST).toEqual(['*']);
     expect(isInitialDocumentUrl(TILE_BASE_URL)).toBe(true);
     expect(isInitialDocumentUrl(`${TILE_BASE_URL}/`)).toBe(true);
     expect(isInitialDocumentUrl('about:blank')).toBe(true);
@@ -126,11 +126,98 @@ describe('bridge serialization, escaping, and helpers', () => {
     expect(html).toContain('.leaflet-marker-icon, .leaflet-control');
     expect(html.replace(inlineScript(LEAFLET_JS), '')).not.toMatch(/innerHTML|insertAdjacentHTML|document\.write|unpkg|cdnjs|jsdelivr/);
     expect(html).toContain('tile.openstreetmap.org/{z}/{x}/{y}.png');
-    expect(html).not.toContain('cartocdn.com');
+    expect(html).not.toMatch(/carto/i);
     expect(html).toContain('OpenStreetMap');
     const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
     expect(scripts).toHaveLength(3);
     expect(() => new Function(scripts[2])).not.toThrow();
+  });
+  it('registers OSM tile layer, backs off tileerror retries, and redraws on online', () => {
+    jest.useFakeTimers();
+    try {
+      const html = buildMapHtml({ lat: -6.9, lon: 107.6, zoom: 14 });
+      const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+      const tileHandlers: Record<string, () => void> = {};
+      const winHandlers: Record<string, () => void> = {};
+      const osmLayer = {
+        addTo: jest.fn(),
+        on: jest.fn((ev: string, fn: () => void) => {
+          tileHandlers[ev] = fn;
+        }),
+        redraw: jest.fn(),
+      };
+      osmLayer.addTo.mockReturnValue(osmLayer);
+      const mapStub = {
+        setView: jest.fn(),
+        on: jest.fn(),
+        getContainer: () => ({ addEventListener: jest.fn() }),
+        getBounds: () => ({ getSouth: () => -7, getWest: () => 107.5, getNorth: () => -6.8, getEast: () => 107.7 }),
+      };
+      mapStub.setView.mockReturnValue(mapStub);
+      const layerGroup = { addTo: jest.fn() };
+      layerGroup.addTo.mockReturnValue(layerGroup);
+      const LStub = {
+        map: jest.fn(() => mapStub),
+        control: { attribution: jest.fn(() => ({ addTo: jest.fn() })) },
+        tileLayer: jest.fn(() => osmLayer),
+        layerGroup: jest.fn(() => layerGroup),
+      };
+      const winStub = {
+        KS_INIT: { lat: -6.9, lon: 107.6, zoom: 14 },
+        ReactNativeWebView: { postMessage: jest.fn() },
+        addEventListener: jest.fn((ev: string, fn: () => void) => {
+          winHandlers[ev] = fn;
+        }),
+      };
+
+      new Function('window', 'L', scripts[2])(winStub, LStub);
+
+      expect(LStub.tileLayer).toHaveBeenCalledWith(
+        'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+        expect.objectContaining({ maxZoom: 19 }),
+      );
+      expect(osmLayer.addTo).toHaveBeenCalledWith(mapStub);
+
+      // Coalesce burst of tileerrors and back off 3s -> 6s -> 12s, then stop at 3 attempts
+      tileHandlers.tileerror();
+      tileHandlers.tileerror();
+      jest.advanceTimersByTime(2999);
+      expect(osmLayer.redraw).toHaveBeenCalledTimes(0);
+      jest.advanceTimersByTime(1);
+      expect(osmLayer.redraw).toHaveBeenCalledTimes(1);
+
+      tileHandlers.tileerror();
+      jest.advanceTimersByTime(5999);
+      expect(osmLayer.redraw).toHaveBeenCalledTimes(1);
+      jest.advanceTimersByTime(1);
+      expect(osmLayer.redraw).toHaveBeenCalledTimes(2);
+
+      tileHandlers.tileerror();
+      jest.advanceTimersByTime(11999);
+      expect(osmLayer.redraw).toHaveBeenCalledTimes(2);
+      jest.advanceTimersByTime(1);
+      expect(osmLayer.redraw).toHaveBeenCalledTimes(3);
+
+      // 4th error is capped until tileload or online
+      tileHandlers.tileerror();
+      jest.advanceTimersByTime(60000);
+      expect(osmLayer.redraw).toHaveBeenCalledTimes(3);
+
+      // tileload resets retry counter
+      tileHandlers.tileload();
+      tileHandlers.tileerror();
+      jest.advanceTimersByTime(3000);
+      expect(osmLayer.redraw).toHaveBeenCalledTimes(4);
+
+      // online cancels pending retry timer and redraws immediately
+      tileHandlers.tileerror();
+      winHandlers.online();
+      expect(osmLayer.redraw).toHaveBeenCalledTimes(5);
+      jest.advanceTimersByTime(60000);
+      expect(osmLayer.redraw).toHaveBeenCalledTimes(5);
+    } finally {
+      jest.useRealTimers();
+    }
   });
   it('clamps and guards degenerate buildMapHtml inputs', () => {
     const html = buildMapHtml({ lat: Number.NaN, lon: Number.POSITIVE_INFINITY, zoom: -5, attrBottom: Number.NaN });
