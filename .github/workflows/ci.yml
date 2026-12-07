@@ -36,7 +36,6 @@ jobs:
 
   # Builds on every push so buildx, the registry cache and the runner are exercised before
   # merge. Only master logs in to GHCR, pushes and writes the cache; other refs build only.
-  # STB images are multi-arch, cross-compiled on volta (no QEMU: final stages have no RUN).
   image:
     if: github.event_name != 'pull_request'
     needs: test

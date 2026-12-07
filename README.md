@@ -359,8 +359,10 @@ remove any stale `-wal`/`-shm` files next to it.
 
 ## Deploy
 
-CI (`.github/workflows/ci.yml`) runs on Gitea Actions on volta. It tests and builds the
-`linux/amd64` images on every pushed branch. On `master` it also pushes them to `ghcr.io/snailsquid`
+CI (`.github/workflows/ci.yml`) runs on Gitea Actions on volta. On every pushed branch it tests and
+builds the three STB images (`kotasiaga-core`, `kotasiaga-identity`, `kotasiaga-gateway`) as
+multi-arch (`linux/amd64,linux/arm64`, cross-compiled without QEMU) and `kotasiaga-integration` as
+`linux/amd64`. On `master` it also pushes them to `ghcr.io/snailsquid`
 and triggers Coolify, which runs `docker-compose.yml` (no `build:` keys: the deploy host only
 pulls). The STB runs the same `docker-compose.yml` with `COMPOSE_PROFILES=tunnel` and
 `TUNNEL_TOKEN`, which starts the `cloudflared` container for `2bintang1hati.stei.site`.
@@ -387,7 +389,10 @@ docker compose pull && docker compose up -d
 curl http://127.0.0.1:8080/api/health
 ```
 
-ARM STB: not supported until CI builds `linux/arm64` images again (GHCR has amd64 only).
+ARM STB: supported — the three STB images (`kotasiaga-core`, `kotasiaga-identity`,
+`kotasiaga-gateway`) are published as multi-arch (`linux/amd64,linux/arm64`) under the same tag, so
+x86 and ARM STB hosts run the same `docker-compose.yml` (`kotasiaga-integration` stays `linux/amd64`
+off-STB).
 
 **Secrets.** Both services refuse to start when `JWT_SECRET`, `ADMIN_API_KEY`, an `API_KEYS` entry or
 `TEST_ACCOUNT_PASSWORD` is still a `.env.example` placeholder (`CHANGE_ME...`), or when two groups
