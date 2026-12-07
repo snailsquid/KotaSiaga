@@ -108,10 +108,21 @@ interface RouteCandidate {
 }
 
 const OSRM_BASE = 'https://router.project-osrm.org';
-const OSRM_TIMEOUT_MS = 5000;
+const OSRM_TIMEOUT_MS = 3000;
 const OSRM_CACHE_TTL_MS = 10 * 60 * 1000;
 const OSRM_CACHE_CAP = 64;
 const OSRM_MAX_POINTS = 2000;
+const OSRM_GEOM_STEP_M = 250;
+
+function downsample(pts: Point[], max: number): Point[] {
+  if (pts.length <= max) return pts;
+  const out: Point[] = [];
+  const last = pts.length - 1;
+  for (let i = 0; i < max; i++) {
+    out.push(pts[Math.round((i * last) / (max - 1))]);
+  }
+  return out;
+}
 
 export class MockBackend {
   seed: number;
@@ -144,7 +155,6 @@ export class MockBackend {
   private scenario: string | null = null;
   /** Initial confirmations of seed reports (no stored votes behind them). */
   private seeded = new Map<string, number>();
-  /** Demo toggle: fetch real road geometry from OSRM while keeping risk mock-driven. */
   osrmEnabled = false;
   private osrmFetch: OsrmFetch;
   private osrmCache = new Map<string, { at: number; candidates: RouteCandidate[] }>();
@@ -551,43 +561,48 @@ export class MockBackend {
     const now = Date.now();
     const hit = this.osrmCache.get(key);
     if (hit && now - hit.at < OSRM_CACHE_TTL_MS) return hit.candidates;
+    const fallback = hit ? hit.candidates : null;
+    if (signal?.aborted) return fallback;
 
     const url = `${OSRM_BASE}/route/v1/driving/${origin.lon.toFixed(6)},${origin.lat.toFixed(6)};${dest.lon.toFixed(6)},${dest.lat.toFixed(6)}?alternatives=${n > 1 ? n : 'false'}&overview=full&geometries=geojson&steps=false`;
     const ctrl = new AbortController();
     const onAbort = () => ctrl.abort();
     signal?.addEventListener('abort', onAbort, { once: true });
+    if (signal?.aborted) ctrl.abort();
     const timer = setTimeout(() => ctrl.abort(), OSRM_TIMEOUT_MS);
     try {
       const res = await this.osrmFetch(url, { signal: ctrl.signal });
-      if (!res.ok) return null;
+      if (!res.ok) return fallback;
       const body = await res.json();
-      if (body?.code !== 'Ok' || !Array.isArray(body?.routes)) return null;
+      if (body?.code !== 'Ok' || !Array.isArray(body?.routes)) return fallback;
       const parsed: RouteCandidate[] = [];
       for (const r of body.routes.slice(0, 3)) {
         const raw = r?.geometry?.coordinates;
         if (!Array.isArray(raw)) continue;
         const points: Point[] = [];
-        for (const p of raw.slice(0, OSRM_MAX_POINTS)) {
+        for (const p of raw) {
           if (Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1])) {
             points.push({ lat: p[1], lon: p[0] });
           }
         }
         if (points.length < 2) continue;
         parsed.push({
-          points,
+          points: downsample(points, OSRM_MAX_POINTS),
           distance_m: Number.isFinite(r.distance) ? Math.max(0, r.distance) : undefined,
           duration_s: Number.isFinite(r.duration) ? Math.max(0, r.duration) : undefined,
         });
       }
-      if (parsed.length === 0) return null;
-      if (this.osrmCache.size >= OSRM_CACHE_CAP) {
+      if (parsed.length === 0) return fallback;
+      if (this.osrmCache.has(key)) {
+        this.osrmCache.delete(key);
+      } else if (this.osrmCache.size >= OSRM_CACHE_CAP) {
         const oldest = this.osrmCache.keys().next().value;
         if (oldest !== undefined) this.osrmCache.delete(oldest);
       }
       this.osrmCache.set(key, { at: now, candidates: parsed });
       return parsed;
     } catch {
-      return hit ? hit.candidates : null;
+      return fallback;
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener('abort', onAbort);
@@ -636,8 +651,8 @@ export class MockBackend {
         }
       }
       const roadDist = cand.distance_m ?? dist * 1.25;
-      const duration = cand.duration_s ?? roadDist / 6.5; // ~23 km/h city traffic
-      const geomPoints = fromOsrm ? cand.points : dense;
+      const duration = cand.duration_s ?? roadDist / 6.5;
+      const geomPoints = fromOsrm ? downsample(densify(cand.points, OSRM_GEOM_STEP_M), OSRM_MAX_POINTS) : dense;
       const reasons: string[] = [];
       if (passed.size > 0) {
         reasons.push(`Melewati ${passed.size} area ${RISK_LABEL[worst]}${worstCell ? this.causeNear(worstCell) : ''}.`);

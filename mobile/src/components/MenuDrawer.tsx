@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ApiService } from '../api/ApiService';
 import type { MockScenario } from '../api/types';
 import { useStore } from '../state/AppStore';
+import type { SheetEntry } from '../state/types';
 import { theme } from '../theme/theme';
 
 const SCENARIOS: { key: string; name: MockScenario | 'offline'; label: string; upstream?: 'tourism' | 'health' }[] = [
@@ -31,6 +32,7 @@ export function MenuDrawer({ open, onClose }: { open: boolean; onClose: () => vo
   const x = useRef(new Animated.Value(-w)).current;
 
   useEffect(() => {
+    if (open) setOsrm(ApiService.mockOsrm);
     AccessibilityInfo.isReduceMotionEnabled().then((reduce) => {
       Animated.timing(x, { toValue: open ? 0 : -w, duration: reduce ? 0 : 220, useNativeDriver: true }).start();
     });
@@ -48,6 +50,7 @@ export function MenuDrawer({ open, onClose }: { open: boolean; onClose: () => vo
     setOsrm(next);
     const cur = s.nav.current;
     if (cur.view === 'route' || cur.view === 'route_detail') {
+      if (cur.view === 'route') s.dispatch({ type: 'patch', patch: { selected: undefined } as Partial<SheetEntry> });
       const origin = cur.origin ?? s.me ?? s.focus;
       s.loadRoutes(origin, cur.dest);
     }
@@ -85,7 +88,9 @@ export function MenuDrawer({ open, onClose }: { open: boolean; onClose: () => vo
                     {osrm ? 'Pakai jalan asli, risiko tetap mock' : 'Garis rute simulasi (offline)'}
                   </Text>
                 </View>
-                <Switch value={osrm} onValueChange={toggleOsrm} />
+                <View pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+                  <Switch value={osrm} onValueChange={toggleOsrm} />
+                </View>
               </Pressable>
               {SCENARIOS.map((sc) => (
                 <Drawer.Item

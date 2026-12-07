@@ -435,16 +435,16 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
 
   // ---------------------------------------------------------------- routes
   const [routes, setRoutes] = useState<RouteState>({ key: '', result: null, loading: false, error: null });
-  const routeKeyRef = useRef('');
+  const routeReqRef = useRef(0);
   const loadRoutes = useCallback(async (origin: Point, dest: RouteTarget) => {
+    const req = ++routeReqRef.current;
     const key = `${origin.lat.toFixed(5)},${origin.lon.toFixed(5)}>${dest.id ?? ''}@${dest.lat.toFixed(5)},${dest.lon.toFixed(5)}`;
-    routeKeyRef.current = key;
     setRoutes((r) => ({ key, result: r.key === key ? r.result : null, loading: true, error: null }));
     try {
       const result = await ApiService.safeRoute(origin, { id: dest.id, lat: dest.lat, lon: dest.lon }, 3);
-      if (routeKeyRef.current === key) setRoutes({ key, result, loading: false, error: null });
+      if (routeReqRef.current === req) setRoutes({ key, result, loading: false, error: null });
     } catch (e) {
-      if (routeKeyRef.current !== key) return;
+      if (routeReqRef.current !== req) return;
       onReadError(e);
       const msg =
         e instanceof ApiError && e.code === 'rate_limited'
