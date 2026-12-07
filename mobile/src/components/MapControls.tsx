@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import { Linking, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { Linking, Pressable, StyleSheet, View } from 'react-native';
 import { Checkbox, Divider, FAB, Text } from 'react-native-paper';
 import Animated, { useAnimatedStyle, type SharedValue } from 'react-native-reanimated';
 import { useStore } from '../state/AppStore';
@@ -12,11 +12,24 @@ const c = theme.colors;
  * Map buttons on the right edge + the extended "Lapor" FAB. They ride on top of the sheet
  * (spec §2: slide up with the sheet, hidden at full height; "Lapor" only at peek).
  */
-export function MapControls({ sheetTop, visible, showLapor, layersOpen, onToggleLayers }: { sheetTop: SharedValue<number>; visible: boolean; showLapor: boolean; layersOpen: boolean; onToggleLayers: () => void }) {
+export function MapControls({
+  sheetTop,
+  containerHeight,
+  visible,
+  showLapor,
+  layersOpen,
+  onToggleLayers,
+}: {
+  sheetTop: SharedValue<number>;
+  containerHeight: number;
+  visible: boolean;
+  showLapor: boolean;
+  layersOpen: boolean;
+  onToggleLayers: () => void;
+}) {
   const s = useStore();
-  const { height } = useWindowDimensions();
   const follow = useRef(false);
-  const style = useAnimatedStyle(() => ({ bottom: Math.max(0, height - sheetTop.value) + 16 }));
+  const style = useAnimatedStyle(() => ({ bottom: Math.max(0, containerHeight - sheetTop.value) + 16 }), [containerHeight]);
 
   if (!visible) return null;
 
@@ -73,10 +86,9 @@ const LAYER_ROWS: { key: keyof Layers; label: string; unavailable?: boolean }[] 
 ];
 
 /** "Lapisan" card over the map, not the main sheet (spec §4.4). Closes on tap outside. */
-export function LayersMenu({ sheetTop, onClose }: { sheetTop: SharedValue<number>; onClose: () => void }) {
+export function LayersMenu({ sheetTop, containerHeight, onClose }: { sheetTop: SharedValue<number>; containerHeight: number; onClose: () => void }) {
   const s = useStore();
-  const { height } = useWindowDimensions();
-  const style = useAnimatedStyle(() => ({ bottom: Math.max(0, height - sheetTop.value) + 16 + 60 }));
+  const style = useAnimatedStyle(() => ({ bottom: Math.max(0, containerHeight - sheetTop.value) + 16 + 60 }), [containerHeight]);
   return (
     <>
       <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Tutup lapisan peta" />
