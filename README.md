@@ -359,7 +359,7 @@ remove any stale `-wal`/`-shm` files next to it.
 
 ## Deploy
 
-CI (`.github/workflows/ci.yml`) runs on Gitea Actions on volta. On every pushed branch it tests and
+CI (`.gitea/workflows/ci.yml`) runs on Gitea Actions on volta. On every pushed branch it tests and
 builds the three STB images (`kotasiaga-core`, `kotasiaga-identity`, `kotasiaga-gateway`) as
 multi-arch (`linux/amd64,linux/arm64`, cross-compiled without QEMU) and `kotasiaga-integration` as
 `linux/amd64`. On `master` it also pushes them to `ghcr.io/snailsquid`

@@ -87,7 +87,7 @@ Jest suites (`src/**/__tests__`):
 | `auth/validation.test.ts` | Sign-in and register form rules (openapi `RegisterRequest`), error messages |
 | `api/http.smoke.test.ts` | Skipped by default (CI does not run it). Real `HttpTransport` against a running Layanan Integrasi, for example `KS_SMOKE_URL=https://kotasiaga-int.arkk.dev/api KS_SMOKE_EMAIL=<test account> KS_SMOKE_PASSWORD=<its password> npx jest http.smoke`. It registers the account if it does not exist and prints the call log |
 
-CI: the `mobile` job in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) (Gitea Actions on
+CI: the `mobile` job in [`.gitea/workflows/ci.yml`](../.gitea/workflows/ci.yml) (Gitea Actions on
 volta) runs `npm ci`, `npm run typecheck` and `npm test -- --ci`.
 
 ## Build the APK (PWAM deliverable 6)

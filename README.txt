@@ -289,7 +289,7 @@ the STB or a local stack (which can run its own MOCK_MODE).
 
 7. DEPLOY ON kotasiaga-int.arkk.dev (Coolify on volta, off-STB)
 ---------------------------------------------------------------
-CI (.github/workflows/ci.yml) builds ghcr.io/snailsquid/kotasiaga-integration
+CI (.gitea/workflows/ci.yml) builds ghcr.io/snailsquid/kotasiaga-integration
 (linux/amd64) next to the core images; master pushes it. In Coolify: a Docker
 Compose resource from docker-compose.integration.yml, domain kotasiaga-int.arkk.dev
 -> service integration-service, port 8090. Coolify has no .env.integration:

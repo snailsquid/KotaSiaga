@@ -1,8 +1,9 @@
 name: ci
 
-# Runs on Gitea Actions on volta (Gitea pull-mirrors this repo and reads .github/workflows).
-# Kept compatible with GitHub Actions. The Gitea mirror has no pull requests, so `test` and
-# `image` run on every pushed branch. Only master pushes images and deploys.
+# Runs on Gitea Actions on volta (Gitea pull-mirrors this repo and reads .gitea/workflows).
+# Lives under .gitea/workflows so GitHub Actions does not trigger on it. The Gitea mirror has
+# no pull requests, so `test` and `image` run on every pushed branch. Only master pushes images
+# and deploys.
 on:
   push:
   pull_request:
