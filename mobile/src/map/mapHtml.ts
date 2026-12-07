@@ -2,10 +2,34 @@ import { LEAFLET_CSS, LEAFLET_JS } from './leafletAsset';
 import { inlineScript, inlineStyle } from './bridge';
 
 export const TILE_BASE_URL = 'https://kotasiaga-int.arkk.dev';
+export const ORIGIN_WHITELIST = [TILE_BASE_URL, 'about:blank'];
+
+export function isInitialDocumentUrl(url: string): boolean {
+  return url === TILE_BASE_URL || url === `${TILE_BASE_URL}/` || url === 'about:blank';
+}
+
+export function isAllowedAttributionUrl(url: string): boolean {
+  try {
+    const u = new URL(url);
+    if (u.protocol !== 'https:') return false;
+    const h = u.hostname.toLowerCase();
+    return h === 'openstreetmap.org' || h.endsWith('.openstreetmap.org') || h === 'carto.com' || h.endsWith('.carto.com');
+  } catch {
+    return false;
+  }
+}
+
+const MAX_LAT = 85.0511;
+
+function finiteOr(v: number, fallback: number, lo: number, hi: number): number {
+  return typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : fallback;
+}
 
 const CSS = `
 html,body,#map{margin:0;padding:0;width:100%;height:100%;background:#E8ECEF}
 .leaflet-container{-webkit-tap-highlight-color:transparent;font-family:sans-serif}
+.leaflet-bottom.leaflet-left{left:8px}
+.leaflet-control-attribution{font-size:10px;border-radius:4px;background:rgba(255,255,255,0.78)}
 .ks{display:flex;align-items:center;justify-content:center;box-sizing:border-box;border-radius:50%;box-shadow:0 1px 3px rgba(0,0,0,.35)}
 .ks-pop{animation:ks-pop .45s cubic-bezier(.3,1.6,.6,1)}
 @keyframes ks-pop{from{transform:scale(.4)}to{transform:scale(1)}}
@@ -17,22 +41,49 @@ const SCRIPT = String.raw`
 (function () {
   var INIT = window.KS_INIT;
   var post = function (m) { if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(JSON.stringify(m)); };
-  var map = L.map('map', { zoomControl: false, attributionControl: true, zoomSnap: 0, zoomDelta: 0.5, tap: false, minZoom: 9, maxZoom: 19 })
+  function isNum(x) { return typeof x === 'number' && Number.isFinite(x); }
+  var map = L.map('map', { zoomControl: false, attributionControl: false, zoomSnap: 0, zoomDelta: 0.5, tapHold: false, minZoom: 9, maxZoom: 19 })
     .setView([INIT.lat, INIT.lon], INIT.zoom);
-  map.attributionControl.setPrefix(false);
+  L.control.attribution({ position: 'bottomleft', prefix: false }).addTo(map);
   var ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
   var carto = L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', { subdomains: 'abcd', maxZoom: 19, attribution: ATTR + ' &copy; <a href="https://carto.com/attributions">CARTO</a>' });
   var osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: ATTR });
-  var tileErrors = 0, tileOk = 0, fellBack = false;
-  carto.on('tileload', function () { tileOk++; });
-  carto.on('tileerror', function () {
-    tileErrors++;
-    if (!fellBack && tileErrors >= 4 && tileErrors > tileOk) { fellBack = true; map.removeLayer(carto); osm.addTo(map); }
+  var activeTile = carto, osmOk = false, consecErr = 0, lastSwitch = 0;
+  function useTile(next) {
+    if (activeTile === next) return;
+    map.removeLayer(activeTile);
+    activeTile = next;
+    consecErr = 0;
+    lastSwitch = Date.now();
+    activeTile.addTo(map);
+  }
+  function onTileLoad(layer) {
+    if (layer !== activeTile) return;
+    consecErr = 0;
+    if (layer === osm) osmOk = true;
+  }
+  function onTileError(layer) {
+    if (layer !== activeTile) return;
+    consecErr++;
+    if (consecErr >= 4 && Date.now() - lastSwitch >= 10000) {
+      useTile(activeTile === carto ? osm : carto);
+    }
+  }
+  carto.on('tileload', function () { onTileLoad(carto); });
+  carto.on('tileerror', function () { onTileError(carto); });
+  osm.on('tileload', function () { onTileLoad(osm); });
+  osm.on('tileerror', function () { onTileError(osm); });
+  window.addEventListener('online', function () {
+    consecErr = 0;
+    if (activeTile === osm && !osmOk) useTile(carto);
+    else activeTile.redraw();
   });
   carto.addTo(map);
 
   var shapes = L.layerGroup().addTo(map);
   var marks = L.layerGroup().addTo(map);
+  var liveCircle = null;
+  var popped = Object.create(null);
   var overlayAt = 0;
   var tapped = function (id) { overlayAt = Date.now(); if (id) post({ type: 'tap', id: id }); };
 
@@ -53,7 +104,10 @@ const SCRIPT = String.raw`
         var ring = circleEl(m.size + 8, m.selected ? 'rgba(0,97,164,0.45)' : 'transparent', 'transparent', 0, false);
         ring.style.boxShadow = 'none';
         ring.appendChild(e);
-        if (m.pop && !SCENE_RM) ring.classList.add('ks-pop');
+        if (m.pop && !SCENE_RM && !(m.id && popped[m.id])) {
+          ring.classList.add('ks-pop');
+          if (m.id) popped[m.id] = 1;
+        }
         return { e: ring, size: m.size + 8 };
       case 'cluster':
         size = m.count >= 10 ? 48 : 44;
@@ -112,14 +166,34 @@ const SCRIPT = String.raw`
     });
   }
 
+  function setCircle(c) {
+    if (!c) {
+      if (liveCircle) { map.removeLayer(liveCircle); liveCircle = null; }
+      return;
+    }
+    if (!Array.isArray(c.c) || !isNum(c.c[0]) || !isNum(c.c[1]) || !isNum(c.r) || c.r <= 0) return;
+    if (liveCircle) {
+      liveCircle.setLatLng(c.c);
+      liveCircle.setRadius(c.r);
+    } else {
+      liveCircle = L.circle(c.c, { radius: c.r, fillColor: c.fill, fillOpacity: 1, color: c.stroke, weight: c.sw, interactive: false, bubblingMouseEvents: false }).addTo(map);
+    }
+  }
+
   function onCmd(c) {
     if (!c || typeof c !== 'object') return;
     if (c.type === 'scene' && c.scene) render(c.scene);
-    else if (c.type === 'view' && isFinite(c.lat) && isFinite(c.lon) && isFinite(c.zoom)) {
-      if (c.animate) map.flyTo([c.lat, c.lon], c.zoom, { duration: 0.45 }); else map.setView([c.lat, c.lon], c.zoom, { animate: false });
+    else if (c.type === 'circle') setCircle(c.circle);
+    else if (c.type === 'view' && isNum(c.lat) && isNum(c.lon) && isNum(c.zoom)) {
+      var lat = Math.max(-85.0511, Math.min(85.0511, c.lat));
+      var lon = Math.max(-180, Math.min(180, c.lon));
+      var zoom = Math.max(0, Math.min(19, c.zoom));
+      if (c.animate) map.flyTo([lat, lon], zoom, { duration: 0.45 }); else map.setView([lat, lon], zoom, { animate: false });
     } else if (c.type === 'fit' && Array.isArray(c.pts) && c.pts.length) {
+      var pts = c.pts.filter(function (pt) { return Array.isArray(pt) && isNum(pt[0]) && isNum(pt[1]); });
+      if (!pts.length) return;
       var p = c.pad || [0, 0, 0, 0];
-      map.fitBounds(L.latLngBounds(c.pts), { paddingTopLeft: [p[3], p[0]], paddingBottomRight: [p[1], p[2]], animate: !!c.animate });
+      map.fitBounds(L.latLngBounds(pts), { paddingTopLeft: [p[3], p[0]], paddingBottomRight: [p[1], p[2]], animate: !!c.animate });
     }
   }
   window.ksRecv = function (raw) { try { onCmd(JSON.parse(raw)); } catch (e) {} };
@@ -139,7 +213,10 @@ const SCRIPT = String.raw`
 
   var press = null, longFired = 0;
   var box = map.getContainer();
-  function onMarker(t) { return t && t.closest && t.closest('.leaflet-marker-icon, .leaflet-interactive'); }
+  function onMarker(t) {
+    var e = t && t.closest ? t : t && t.parentElement;
+    return !!(e && e.closest && e.closest('.leaflet-marker-icon, .leaflet-control'));
+  }
   box.addEventListener('touchstart', function (ev) {
     if (press) { clearTimeout(press.t); press = null; }
     if (ev.touches.length !== 1 || onMarker(ev.target)) return;
@@ -169,14 +246,24 @@ const SCRIPT = String.raw`
   });
   map.on('contextmenu', function (ev) { if (ev.originalEvent && ev.originalEvent.preventDefault) ev.originalEvent.preventDefault(); });
 
-  post({ type: 'ready' });
+  var b0 = map.getBounds();
+  if (b0.getNorth() > b0.getSouth() && b0.getEast() > b0.getWest()) {
+    post({ type: 'ready', s: b0.getSouth(), w: b0.getWest(), n: b0.getNorth(), e: b0.getEast() });
+  } else {
+    post({ type: 'ready' });
+  }
 })();
 `;
 
-export function buildMapHtml(init: { lat: number; lon: number; zoom: number }): string {
-  const safe = { lat: Number(init.lat), lon: Number(init.lon), zoom: Number(init.zoom) };
+export function buildMapHtml(init: { lat: number; lon: number; zoom: number; attrBottom?: number }): string {
+  const safe = {
+    lat: finiteOr(init.lat, -6.9175, -MAX_LAT, MAX_LAT),
+    lon: finiteOr(init.lon, 107.6191, -180, 180),
+    zoom: finiteOr(init.zoom, 13, 0, 19),
+  };
+  const attrBottom = Math.round(finiteOr(init.attrBottom ?? 140, 140, 0, 600));
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<style>${inlineStyle(LEAFLET_CSS)}${CSS}</style></head><body><div id="map"></div>
+<style>${inlineStyle(LEAFLET_CSS)}${CSS}.leaflet-bottom.leaflet-left{bottom:${attrBottom}px}</style></head><body><div id="map"></div>
 <script>${inlineScript(LEAFLET_JS)}</script>
 <script>window.KS_INIT=${JSON.stringify(safe)};</script>
 <script>${inlineScript(SCRIPT)}</script></body></html>`;

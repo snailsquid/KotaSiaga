@@ -73,7 +73,7 @@ export function MapScreen() {
   return (
     <View style={styles.root}>
       <StatusBar style="dark" />
-      <KsMap sheetHalfPx={half} />
+      <KsMap sheetHalfPx={half} sheetPeekPx={132 + insets.bottom} />
 
       {view === 'pick_location' ? (
         <View pointerEvents="none" style={[styles.crosshair, { top: (height - peek) / 2 - 40 }]} accessibilityElementsHidden>
