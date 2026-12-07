@@ -126,7 +126,6 @@ describe('MapControls & LayersMenu positioning', () => {
   });
 
   it('positions MapControls above the peek sheet using containerHeight rather than windowHeight', () => {
-    // Android edge-to-edge: containerHeight (915) > windowHeight (840); sheet at peek (156px) -> sheetTop = 759
     const sheetTop = { value: 915 - 156 } as any;
     root = createRoot();
     act(() => {
@@ -173,12 +172,10 @@ describe('MapScreen containerHeight measurement', () => {
       root.render(<MapScreen />);
     });
 
-    // Before onLayout: uses windowHeight (840). top = 28 + 8 + 56 + 8 = 100, peek = 132 + 24 = 156
     expect(lastSheetHostProps.snapPoints).toEqual([156, 420, 740]);
     expect(lastKsMapProps.containerHeight).toBe(840);
     expect(lastSheetHostProps.sheetTop.value).toBe(840);
 
-    // Simulate root View onLayout reporting full edge-to-edge height (915) and BottomSheet snapping to peek (915 - 156 = 759)
     const [rootView] = root.container.queryAll((n) => typeof n.props.onLayout === 'function');
     act(() => {
       lastSheetHostProps.sheetTop.value = 915 - 156;
@@ -188,19 +185,16 @@ describe('MapScreen containerHeight measurement', () => {
     expect(lastSheetHostProps.snapPoints).toEqual([156, 458, 815]);
     expect(lastKsMapProps.containerHeight).toBe(915);
 
-    // Lapor FAB wrapper should now be at 156 + 16 = 172 (not 840 - 759 + 16 = 97)
     const [controlsWrap] = root.container.queryAll(
       (n) => n.props.pointerEvents === 'box-none' && StyleSheet.flatten(n.props.style)?.right === 16,
     );
     expect(StyleSheet.flatten(controlsWrap.props.style).bottom).toBe(172);
 
-    // Toast wrapper should be at 156 + 8 = 164
     const [toastWrap] = root.container.queryAll(
       (n) => n.props.pointerEvents === 'box-none' && StyleSheet.flatten(n.props.style)?.left === 0 && StyleSheet.flatten(n.props.style)?.bottom !== undefined,
     );
     expect(StyleSheet.flatten(toastWrap.props.style).bottom).toBe(164);
 
-    // Ignore h <= 0
     act(() => {
       rootView.props.onLayout({ nativeEvent: { layout: { width: 412, height: 0, x: 0, y: 0 } } });
       rootView.props.onLayout({ nativeEvent: { layout: { width: 412, height: -10, x: 0, y: 0 } } });
