@@ -154,7 +154,8 @@ endpoint. They were captured from the local stack and each one passed the schema
 
 1. **Group API key.** Each group gets its own key so it can be revoked alone. Ask the KotaSiaga
    team: open a GitHub Issue in this repo titled `API key request: <group name>`, or contact
-   `<KotaSiaga contact: name, WhatsApp/LINE, email>`. Say your group name, class and theme. The
+   KotaSiaga (k02-2 bintang 1 hati): Arkandhiya Ibrahim Dewantara (18224052,
+   `18224052@std.stei.itb.ac.id`) or Muhammad Rafi' Abdurrahman (18224004, `18224004@std.stei.itb.ac.id`). Say your group name, class and theme. The
    key is sent privately, never in an issue or a chat group. Send it as `X-API-Key: <key>`.
 2. **Test account** (Tugas Besar: "satu akun uji"): email `penguji@kotasiaga.test`, display name
    *Akun Uji KotaSiaga*. Its password is sent together with your API key. It lives only in the
@@ -183,7 +184,7 @@ Cloudflare 1033, so both run on mocks in the partners' exact formats until they 
 | Rate limit | 20 r/s per IP at our gateway; please keep 5 r/s or less and cache routes 60 s | Their gateway: 10 r/s (burst 20). We call once every 5 min (`PARTNER_REFRESH_SECONDS`) |
 | When the other side is down | Use your cache. We answer `503 upstream_unavailable` with `Retry-After` only if OSRM is down and no cached route exists | We keep the last good list (`meta.stale: true`). With no data, `/destination-points` answers `503` with a clear message. The rest of the API is unaffected |
 | Status | Contract final (v1.1.0) | CONFIRMED from their source. Tunnel down on 2026-11-28 (Cloudflare 1033); a mock in their exact format runs meanwhile (`MOCK_UPSTREAM_HEALTH`) |
-| Contact | Reza Nashwan Faizi (18224008), [`rnfaizi/DonorKita`](https://github.com/rnfaizi/DonorKita) | GitHub Issues in this repo |
+| Contact | Reza Nashwan Faizi (18224008, `18224008@std.stei.itb.ac.id`), [`rnfaizi/DonorKita`](https://github.com/rnfaizi/DonorKita) | GitHub Issues in this repo |
 
 Open mismatch: our DDD paper says Health provides "fasilitas kesehatan dan jam buka". DonorKita
 actually exposes donation events, stock and request counts, so the adapter maps donation events to
@@ -199,7 +200,7 @@ actually exposes donation events, stock and request counts, so the adapter maps 
 | Rate limit | 20 r/s per IP at our gateway; please cache `/status` 60 s and `/weather` 10 min | Their gateway: 10 r/s (burst 20). Once every 5 min (their feed's agreed cache TTL) |
 | When the other side is down | Use your cache, show "Data risiko belum tersedia" | Last good list with `meta.stale: true`, or `503` on `/monitor-points` only |
 | Status | Contract final (v1.1.0) | CONFIRMED from their source. Tunnel down on 2026-11-28 (530 / Cloudflare 1033); a mock in their exact format (12 Bandung destinations, one unpublished at a time, changing every 30 s) runs meanwhile (`MOCK_UPSTREAM_TOURISM`) |
-| Contact | Firanti Naulia Fasya (18224119), Rachel Elnora Mannuelle S (18224125), [`elnoraam/jelajah-lokal`](https://github.com/elnoraam/jelajah-lokal) | GitHub Issues in this repo |
+| Contact | Firanti Naulia Fasya (18224119, `18224119@std.stei.itb.ac.id`), Rachel Elnora Mannuelle S (18224125, `18224125@std.stei.itb.ac.id`), [`elnoraam/jelajah-lokal`](https://github.com/elnoraam/jelajah-lokal) | GitHub Issues in this repo |
 
 ### Public APIs (no key)
 

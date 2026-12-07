@@ -7,7 +7,7 @@ info:
     url: https://kotasiaga-int.arkk.dev/api/openapi.yaml
   contact:
     name: KotaSiaga (K02, Smart City)
-    email: kotasiaga@example.com
+    email: 18224052@std.stei.itb.ac.id
   description: |
     Tugas 3 combined service, deployed OFF the STB. It joins three APIs for the KotaSiaga
     mobile app:

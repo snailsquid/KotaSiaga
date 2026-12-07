@@ -352,9 +352,15 @@ because no KotaSiaga key was set, so risk stayed null with meta.stale=true.
 
 9. CONTACTS
 -----------
-  KotaSiaga (K02):   GitHub Issues at https://github.com/snailsquid/KotaSiaga
-  JelajahLokal:      Firanti Naulia Fasya (18224119), Rachel Elnora Mannuelle S
-                     (18224125); https://github.com/elnoraam/jelajah-lokal
-  DonorKita:         Reza Nashwan Faizi (18224008);
+  KotaSiaga (K02, k02-2 bintang 1 hati):
+                     Arkandhiya Ibrahim Dewantara (18224052),
+                     18224052@std.stei.itb.ac.id
+                     Muhammad Rafi' Abdurrahman (18224004),
+                     18224004@std.stei.itb.ac.id
+                     GitHub Issues at https://github.com/snailsquid/KotaSiaga
+  JelajahLokal:      Firanti Naulia Fasya (18224119), 18224119@std.stei.itb.ac.id
+                     Rachel Elnora Mannuelle S (18224125), 18224125@std.stei.itb.ac.id
+                     https://github.com/elnoraam/jelajah-lokal
+  DonorKita:         Reza Nashwan Faizi (18224008), 18224008@std.stei.itb.ac.id
                      https://github.com/rnfaizi/DonorKita
   API keys are exchanged privately, never in an issue, a chat group or git.
