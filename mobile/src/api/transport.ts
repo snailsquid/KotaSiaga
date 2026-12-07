@@ -93,7 +93,7 @@ export class MockTransport implements Transport {
     for (const [k, v] of Object.entries(req.query ?? {})) if (v !== undefined) query[k] = String(v);
     // Round-trip through JSON so the app never shares objects with the mock.
     const body = req.body === undefined ? undefined : JSON.parse(JSON.stringify(req.body));
-    const res = this.backend.handle({ method: req.method, path: req.path, query, body, token: req.token });
+    const res = await this.backend.handle({ method: req.method, path: req.path, query, body, token: req.token, signal: req.signal });
     return { status: res.status, body: res.body === null ? null : JSON.parse(JSON.stringify(res.body)) };
   }
 }

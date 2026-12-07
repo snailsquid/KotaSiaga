@@ -82,3 +82,48 @@ it('meta.seq moves as the generator ticks (AGENTS.md §11: two calls show a diff
   expect(b.meta.seq).toBeGreaterThan(a.meta.seq);
   expect(b.data.length).toBeGreaterThan(0);
 });
+
+it('mockOsrm toggle uses OSRM road geometry and falls back to synthetic routes on failure', async () => {
+  const osrmCoords = [
+    [107.604, -6.893],
+    [107.608, -6.896],
+    [107.612, -6.901],
+    [107.6175, -6.9097],
+  ];
+  const osrmFetch = jest.fn(async () => ({
+    ok: true,
+    json: async () => ({
+      code: 'Ok',
+      routes: [{ distance: 2450, duration: 320, geometry: { type: 'LineString', coordinates: osrmCoords } }],
+    }),
+  }));
+  const osrmBackend = new MockBackend(42, osrmFetch);
+  const osrmApi = new ApiServiceImpl(new MockTransport(osrmBackend), { log: () => undefined, retryDelayMs: () => 0 });
+
+  expect(osrmApi.mockOsrm).toBe(false);
+  await osrmApi.safeRoute(ME, { lat: -6.9097, lon: 107.6175 });
+  expect(osrmFetch).not.toHaveBeenCalled();
+
+  osrmApi.setMockOsrm(true);
+  expect(osrmApi.mockOsrm).toBe(true);
+  const real = await osrmApi.safeRoute(ME, { lat: -6.9097, lon: 107.6175 });
+  expect(osrmFetch).toHaveBeenCalledTimes(1);
+  expect(real.routes[0].distance_m).toBe(2450);
+  expect(real.routes[0].duration_s).toBe(320);
+  expect(real.routes[0].geometry.coordinates).toEqual(osrmCoords);
+
+  // Cached on repeat call
+  await osrmApi.safeRoute(ME, { lat: -6.9097, lon: 107.6175 });
+  expect(osrmFetch).toHaveBeenCalledTimes(1);
+
+  // Falls back to synthetic routes when OSRM is unreachable
+  const failingFetch = jest.fn(async () => {
+    throw new Error('offline');
+  });
+  const fallbackBackend = new MockBackend(42, failingFetch);
+  const fallbackApi = new ApiServiceImpl(new MockTransport(fallbackBackend), { log: () => undefined, retryDelayMs: () => 0 });
+  fallbackApi.setMockOsrm(true);
+  const fb = await fallbackApi.safeRoute(ME, { lat: -6.9097, lon: 107.6175 });
+  expect(failingFetch).toHaveBeenCalledTimes(1);
+  expect(fb.routes.length).toBeGreaterThan(0);
+});
