@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react';
 import { View } from 'react-native';
-import { Button, Text } from 'react-native-paper';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 import type { RiskLevel } from '../api/types';
 import { distanceM } from '../domain/geo';
 import { formatDistance } from '../domain/format';
@@ -8,10 +8,12 @@ import { RISK_LABEL } from '../domain/risk';
 import { useStore } from '../state/AppStore';
 import type { PlaceRef, SheetEntry } from '../state/types';
 import { RiskBadge } from '../components/RiskBadge';
+import { Button } from '../components/ui/button';
+import { Card } from '../components/ui/card';
+import { Text } from '../components/ui/text';
 import { bloodType, eventWindow, slotsLabel, tourismCategory } from '../domain/partners';
 import { Muted, Placeholder, SheetHeader, styles, useAppTheme, HIT } from './common';
 
-/** Place sheet (spec §7.5 + §12b.3): name, address, Rute / Pantau / Bagikan, and the way there. */
 export function PlaceSheet() {
   const s = useStore();
   const t = useAppTheme();
@@ -24,10 +26,8 @@ export function PlaceSheet() {
   const event = live && 'kind' in live ? live : null;
   const partnerMeta = p.kind === 'donor' ? s.points.destinationMeta : p.kind === 'tourism' ? s.points.monitorMeta : null;
 
-  // "Kondisi menuju ke sana" comes from the same safe-route call the route sheet uses.
   useEffect(() => {
     s.loadRoutes(from, p);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [p.id, p.lat, p.lon]);
 
   const rr = s.routes.result;
@@ -72,17 +72,20 @@ export function PlaceSheet() {
         </View>
       ) : null}
       <View style={styles.buttonsRow}>
-        <Button hitSlop={HIT} mode="contained" icon="directions" onPress={() => s.go({ view: 'route', dest: p, origin: null })}>
-          Rute
+        <Button hitSlop={HIT} variant="default" onPress={() => s.go({ view: 'route', dest: p, origin: null })}>
+          <MaterialCommunityIcons name="directions" size={18} color={t.colors.onPrimary} />
+          <Text>Rute</Text>
         </Button>
-        <Button hitSlop={HIT} mode="outlined" icon="bell-outline" onPress={() => s.need({ type: 'watch', center: p, name: p.kind === 'pin' ? undefined : p.name }, 'memantau area')}>
-          Pantau
+        <Button hitSlop={HIT} variant="outline" onPress={() => s.need({ type: 'watch', center: p, name: p.kind === 'pin' ? undefined : p.name }, 'memantau area')}>
+          <MaterialCommunityIcons name="bell-outline" size={18} color={t.colors.primary} />
+          <Text>Pantau</Text>
         </Button>
-        <Button hitSlop={HIT} mode="outlined" icon="share-variant" onPress={() => s.share(shareText(p))}>
-          Bagikan
+        <Button hitSlop={HIT} variant="outline" onPress={() => s.share(shareText(p))}>
+          <MaterialCommunityIcons name="share-variant" size={18} color={t.colors.primary} />
+          <Text>Bagikan</Text>
         </Button>
       </View>
-      <View style={[styles.card, { backgroundColor: t.colors.surfaceContainer, gap: 8 }]}>
+      <Card variant="filled" className="gap-2">
         {condition ? (
           <>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -99,9 +102,10 @@ export function PlaceSheet() {
         ) : (
           <Placeholder rows={1} />
         )}
-      </View>
-      <Button hitSlop={HIT} mode="text" icon="map-marker-plus-outline" style={{ alignSelf: 'flex-start' }} onPress={() => s.go({ view: 'quick', at: p })}>
-        Laporkan di sini
+      </Card>
+      <Button hitSlop={HIT} variant="ghost" className="self-start" onPress={() => s.go({ view: 'quick', at: p })}>
+        <MaterialCommunityIcons name="map-marker-plus-outline" size={18} color={t.colors.primary} />
+        <Text>Laporkan di sini</Text>
       </Button>
     </>
   );

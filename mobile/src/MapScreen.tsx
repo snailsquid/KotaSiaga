@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { BackHandler, StyleSheet, View, useWindowDimensions, type TextInputInstance } from 'react-native';
-import { Snackbar } from 'react-native-paper';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -10,15 +9,16 @@ import { SearchBar, SEARCH_BAR_HEIGHT } from './components/SearchBar';
 import { FilterRow, StatusStrip } from './components/FilterRow';
 import { LayersMenu, MapControls } from './components/MapControls';
 import { MenuDrawer } from './components/MenuDrawer';
+import { Button } from './components/ui/button';
+import { Text } from './components/ui/text';
 import { SheetHost } from './sheets/SheetHost';
 import { useVerifyTarget } from './sheets/HomeSheet';
 import { useStore } from './state/AppStore';
-import { theme } from './theme/theme';
+import { elevation3, theme } from './theme/theme';
 
 const NO_CHIPS = new Set(['place', 'route', 'route_detail', 'search', 'filter', 'pick_location', 'subscriptions', 'quick', 'sent', 'signin']);
 const CONTROLS = new Set(['home', 'report', 'route', 'route_detail', 'dup', 'place', 'cell', 'disaster']);
 
-/** KotaSiaga is one map screen; everything else is a panel on top of it (spec §1). */
 export function MapScreen() {
   const s = useStore();
   const insets = useSafeAreaInsets();
@@ -32,7 +32,6 @@ export function MapScreen() {
   const snap = s.nav.current.snap;
   const verify = useVerifyTarget();
 
-  // Sheet heights (spec §3.1): peek ~ one summary line, half ~45-50 %, full = just under the search bar.
   const top = insets.top + 8 + SEARCH_BAR_HEIGHT + 8;
   const peek = (view === 'home' && verify ? 316 : view === 'pick_location' ? 196 : 132) + insets.bottom;
   const half = Math.max(peek + 40, Math.round(height * 0.5));
@@ -66,6 +65,14 @@ export function MapScreen() {
     if (view !== 'home') setLayersOpen(false);
   }, [view]);
 
+  useEffect(() => {
+    if (!s.toast) return;
+    const timer = setTimeout(() => {
+      s.hideToast();
+    }, 4000);
+    return () => clearTimeout(timer);
+  }, [s.toast?.id]);
+
   const showChips = snap < 2 && !NO_CHIPS.has(view);
   const showControls = snap < 2 && CONTROLS.has(view) && !(view === 'home' && snap > 0);
   const toastStyle = useAnimatedStyle(() => ({ bottom: Math.max(0, height - sheetTop.value) + 8 }));
@@ -93,19 +100,34 @@ export function MapScreen() {
 
       <SheetHost snapPoints={snapPoints} sheetTop={sheetTop} query={query} />
 
-      {/* Toasts sit just above the sheet and auto-hide after 4 s (spec §2). */}
-      <Animated.View style={[styles.toast, toastStyle]} pointerEvents="box-none">
-        <Snackbar
-          key={s.toast?.id}
-          visible={!!s.toast}
-          onDismiss={s.hideToast}
-          duration={4000}
-          action={s.toast?.action ? { label: s.toast.action.label, onPress: s.toast.action.onPress } : undefined}
-          wrapperStyle={{ position: 'relative' }}
-        >
-          {s.toast?.text ?? ''}
-        </Snackbar>
-      </Animated.View>
+      {s.toast ? (
+        <Animated.View style={[styles.toast, toastStyle]} pointerEvents="box-none">
+          <View
+            style={elevation3}
+            accessibilityLiveRegion="polite"
+            className="mx-4 flex-row items-center justify-between gap-2 rounded-lg bg-inverse-surface px-4 py-3"
+          >
+            <Text variant="bodyMedium" className="flex-1 text-inverse-foreground">
+              {s.toast.text}
+            </Text>
+            {s.toast.action ? (
+              <Button
+                variant="ghost"
+                size="compact"
+                onPress={() => {
+                  const fn = s.toast?.action?.onPress;
+                  s.hideToast();
+                  fn?.();
+                }}
+              >
+                <Text variant="labelLarge" style={{ color: theme.colors.inversePrimary }}>
+                  {s.toast.action.label}
+                </Text>
+              </Button>
+            ) : null}
+          </View>
+        </Animated.View>
+      ) : null}
 
       <SearchBar ref={searchRef} query={query} onQuery={setQuery} onMenu={() => setMenuOpen(true)} />
       <MenuDrawer open={menuOpen} onClose={() => setMenuOpen(false)} />

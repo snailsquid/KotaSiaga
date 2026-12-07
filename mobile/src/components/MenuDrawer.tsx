@@ -1,11 +1,13 @@
 import React, { useEffect, useRef } from 'react';
 import { AccessibilityInfo, Animated, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
-import { Divider, Drawer, Text } from 'react-native-paper';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ApiService } from '../api/ApiService';
 import type { MockScenario } from '../api/types';
 import { useStore } from '../state/AppStore';
 import { theme } from '../theme/theme';
+import { Separator } from './ui/separator';
+import { Text } from './ui/text';
 
 const SCENARIOS: { key: string; name: MockScenario | 'offline'; label: string; upstream?: 'tourism' | 'health' }[] = [
   { key: 'rain_storm', name: 'rain_storm', label: 'Hujan badai di dekatku' },
@@ -21,7 +23,22 @@ const SCENARIOS: { key: string; name: MockScenario | 'offline'; label: string; u
   { key: 'reset', name: 'reset', label: 'Reset data demo' },
 ];
 
-/** Side drawer from ≡ (spec §3.4). Overlays the map, closes on tap outside. */
+function DrawerRow({ icon, label, onPress }: { icon: string; label: string; onPress: () => void }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      android_ripple={{ color: theme.colors.surfaceContainerHighest }}
+      className="min-h-[48px] flex-row items-center gap-3 rounded-full px-4 py-3 active:bg-surface-highest"
+    >
+      <MaterialCommunityIcons name={icon as any} size={22} color={theme.colors.onSurfaceVariant} />
+      <Text variant="labelLarge" className="flex-1 text-foreground">
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
 export function MenuDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
   const s = useStore();
   const insets = useSafeAreaInsets();
@@ -50,18 +67,18 @@ export function MenuDrawer({ open, onClose }: { open: boolean; onClose: () => vo
           <Text variant="titleSmall" style={styles.title}>
             KotaSiaga
           </Text>
-          <Drawer.Item icon="bell-outline" label="Notifikasi" onPress={pick(() => s.need({ type: 'alerts' }, 'melihat notifikasi'))} />
-          <Drawer.Item icon="map-marker-radius-outline" label="Area pantauan" onPress={pick(() => s.need({ type: 'subscriptions' }, 'memantau area'))} />
-          <Drawer.Item icon="format-list-bulleted" label="Laporan di sekitar" onPress={pick(() => s.go({ view: 'list' }))} />
-          <Drawer.Item icon="information-outline" label="Tentang aplikasi" onPress={pick(() => s.go({ view: 'about' }))} />
+          <DrawerRow icon="bell-outline" label="Notifikasi" onPress={pick(() => s.need({ type: 'alerts' }, 'melihat notifikasi'))} />
+          <DrawerRow icon="map-marker-radius-outline" label="Area pantauan" onPress={pick(() => s.need({ type: 'subscriptions' }, 'memantau area'))} />
+          <DrawerRow icon="format-list-bulleted" label="Laporan di sekitar" onPress={pick(() => s.go({ view: 'list' }))} />
+          <DrawerRow icon="information-outline" label="Tentang aplikasi" onPress={pick(() => s.go({ view: 'about' }))} />
           {ApiService.isMock ? (
             <>
-              <Divider style={{ marginVertical: 8 }} />
+              <Separator className="my-2" />
               <Text variant="titleSmall" style={styles.title}>
                 Mode demo (MOCK)
               </Text>
               {SCENARIOS.map((sc) => (
-                <Drawer.Item
+                <DrawerRow
                   key={sc.key}
                   icon="play-circle-outline"
                   label={sc.label}

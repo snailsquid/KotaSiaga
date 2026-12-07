@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
-import { Button, Divider, SegmentedButtons, Text } from 'react-native-paper';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import type { Point, ReportCategory } from '../api/types';
 import { CATEGORIES, CATEGORY_ORDER, DUPLICATE_RADIUS_M } from '../domain/categories';
@@ -9,9 +8,12 @@ import { ago, formatDistance } from '../domain/format';
 import { isActive, placeLabel, reportTitle, useStore } from '../state/AppStore';
 import { ApiService } from '../api/ApiService';
 import type { SheetEntry } from '../state/types';
+import { Button } from '../components/ui/button';
+import { Separator } from '../components/ui/separator';
+import { Text } from '../components/ui/text';
+import { ToggleGroup, ToggleGroupItem } from '../components/ui/toggle-group';
 import { InlineError, Muted, SheetHeader, statusShort, useAppTheme, HIT } from './common';
 
-/** "Apa yang kamu lihat?": one tap on a tile sends the report (spec §7.6, option A). */
 export function QuickReportSheet() {
   const s = useStore();
   const t = useAppTheme();
@@ -23,7 +25,6 @@ export function QuickReportSheet() {
       s.go({ view: 'pick_location', at: s.focus });
       return;
     }
-    // Duplicate check: same category within ~300 m (spec §7.6.3).
     const dup = s.data.reports
       .filter((r) => r.category === cat && isActive(r) && !s.myReports.has(r.id) && distanceM(at, r) <= DUPLICATE_RADIUS_M)
       .sort((a, b) => distanceM(at, a) - distanceM(at, b))[0];
@@ -42,8 +43,8 @@ export function QuickReportSheet() {
           <Text variant="bodyLarge">{d ? `${d.street ?? 'Titik di peta'}, ${d.district}` : 'Lokasi belum diketahui'}</Text>
           <Muted>{e.at ? 'Titik yang kamu pilih' : at ? 'Lokasimu sekarang' : 'Pilih titik di peta'}</Muted>
         </View>
-        <Button hitSlop={HIT} mode="text" compact onPress={() => s.go({ view: 'pick_location', at: at ?? s.focus })} accessibilityLabel="Ubah lokasi laporan">
-          Ubah
+        <Button hitSlop={HIT} variant="ghost" size="compact" onPress={() => s.go({ view: 'pick_location', at: at ?? s.focus })} accessibilityLabel="Ubah lokasi laporan">
+          <Text>Ubah</Text>
         </Button>
       </View>
       {s.actionError ? <InlineError message={s.actionError} onRetry={s.clearActionError} /> : null}
@@ -72,7 +73,6 @@ export function QuickReportSheet() {
   );
 }
 
-/** "Ubah": the map moves under a fixed center pin, like picking a ride pickup point. */
 export function PickLocationSheet() {
   const s = useStore();
   const d = ApiService.describe(s.liveCenter);
@@ -82,14 +82,15 @@ export function PickLocationSheet() {
       <Muted>
         {d.street ?? 'Titik di peta'}, {d.district}
       </Muted>
-      <Button hitSlop={HIT}
-        mode="contained"
+      <Button
+        hitSlop={HIT}
+        variant="default"
         onPress={() => {
           s.dispatch({ type: 'back' });
           s.dispatch({ type: 'replace', to: { view: 'quick', at: s.liveCenter } });
         }}
       >
-        Pakai titik ini
+        <Text>Pakai titik ini</Text>
       </Button>
     </>
   );
@@ -102,8 +103,8 @@ export function DuplicateSheet() {
   const r = s.data.reports.find((x) => x.id === e.dupId);
   if (!r) {
     return (
-      <Button hitSlop={HIT} mode="contained" onPress={() => s.need({ type: 'submit', cat: e.cat, at: e.at }, 'mengirim laporan')}>
-        Kirim laporan baru
+      <Button hitSlop={HIT} variant="default" onPress={() => s.need({ type: 'submit', cat: e.cat, at: e.at }, 'mengirim laporan')}>
+        <Text>Kirim laporan baru</Text>
       </Button>
     );
   }
@@ -127,15 +128,21 @@ export function DuplicateSheet() {
         </View>
       </View>
       {s.actionError ? <InlineError message={s.actionError} onRetry={s.clearActionError} /> : null}
-      <Button hitSlop={HIT} mode="contained" loading={s.busy} disabled={s.busy} onPress={() => s.need({ type: 'vote', id: r.id, vote: 'confirm', then: 'report' }, 'ikut memastikan laporan')}>
-        Ya, sama. Pastikan laporan ini
+      <Button hitSlop={HIT} variant="default" loading={s.busy} disabled={s.busy} onPress={() => s.need({ type: 'vote', id: r.id, vote: 'confirm', then: 'report' }, 'ikut memastikan laporan')}>
+        <Text>Ya, sama. Pastikan laporan ini</Text>
       </Button>
-      <Button hitSlop={HIT} mode="outlined" disabled={s.busy} onPress={() => s.need({ type: 'submit', cat: e.cat, at: e.at }, 'mengirim laporan')}>
-        Bukan, kirim laporan baru
+      <Button hitSlop={HIT} variant="outline" disabled={s.busy} onPress={() => s.need({ type: 'submit', cat: e.cat, at: e.at }, 'mengirim laporan')}>
+        <Text>Bukan, kirim laporan baru</Text>
       </Button>
     </>
   );
 }
+
+const SEVERITY_OPTIONS = [
+  { value: '1', label: 'Ringan' },
+  { value: '2', label: 'Sedang' },
+  { value: '3', label: 'Berat' },
+];
 
 export function SentSheet() {
   const s = useStore();
@@ -151,34 +158,36 @@ export function SentSheet() {
         </Text>
         <Muted style={{ textAlign: 'center' }}>Warga di sekitar akan diminta memastikan. Kami kabari kalau sudah dipastikan.</Muted>
       </View>
-      <Divider />
+      <Separator />
       <Text variant="titleSmall">
         Tambah detail <Text style={{ fontWeight: '400', color: t.colors.onSurfaceVariant }}>(opsional, bikin lebih cepat dipercaya)</Text>
       </Text>
-      <SegmentedButtons
-        value={sev}
-        onValueChange={(v) => {
-          setSev(v);
-          // No endpoint to update a report after sending yet (see README gaps); kept on screen only.
-        }}
-        buttons={[
-          { value: '1', label: 'Ringan', showSelectedCheck: true },
-          { value: '2', label: 'Sedang', showSelectedCheck: true },
-          { value: '3', label: 'Berat', showSelectedCheck: true },
-        ]}
-      />
-      <Button hitSlop={HIT} mode="outlined" icon="camera-outline" onPress={() => s.showToast('Kirim foto belum tersedia di versi ini')}>
-        Tambah foto
+      <ToggleGroup type="single" value={sev} onValueChange={(v) => setSev(v ?? '')}>
+        {SEVERITY_OPTIONS.map((opt, idx) => (
+          <ToggleGroupItem
+            key={opt.value}
+            value={opt.value}
+            className={idx > 0 ? 'border-l border-input' : undefined}
+          >
+            {sev === opt.value ? <MaterialCommunityIcons name="check" size={16} color={t.colors.onSecondaryContainer} /> : null}
+            <Text>{opt.label}</Text>
+          </ToggleGroupItem>
+        ))}
+      </ToggleGroup>
+      <Button hitSlop={HIT} variant="outline" onPress={() => s.showToast('Kirim foto belum tersedia di versi ini')}>
+        <MaterialCommunityIcons name="camera-outline" size={18} color={t.colors.primary} />
+        <Text>Tambah foto</Text>
       </Button>
-      <Button hitSlop={HIT}
-        mode="contained"
+      <Button
+        hitSlop={HIT}
+        variant="default"
         onPress={() => {
           s.home();
           const r = s.data.reports.find((x) => x.id === e.id);
           if (r) s.mapApi.current?.flyTo(r, false);
         }}
       >
-        Selesai
+        <Text>Selesai</Text>
       </Button>
     </>
   );

@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
-import { View } from 'react-native';
-import { Avatar, Button, Chip, Dialog, IconButton, Menu, Portal, SegmentedButtons, Text } from 'react-native-paper';
+import { Pressable, View } from 'react-native';
 import { BottomSheetTextInput } from '@gorhom/bottom-sheet';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useAuth } from '../auth/AuthProvider';
@@ -11,13 +10,20 @@ import { RISK_LABEL } from '../domain/risk';
 import { useStore } from '../state/AppStore';
 import type { SheetEntry } from '../state/types';
 import { RiskBadge } from '../components/RiskBadge';
+import { Avatar, AvatarFallback, AvatarImage } from '../components/ui/avatar';
+import { Badge } from '../components/ui/badge';
+import { Button } from '../components/ui/button';
+import { Card } from '../components/ui/card';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../components/ui/dropdown-menu';
+import { Text } from '../components/ui/text';
+import { ToggleGroup, ToggleGroupItem } from '../components/ui/toggle-group';
 import { InlineError, Muted, Row, SectionLabel, SheetHeader, styles, useAppTheme, HIT, CHIP_HIT } from './common';
 
 function subRisk(s: ReturnType<typeof useStore>, sub: Subscription) {
   return s.data.cells.get(ApiService.cellAt(sub))?.risk_level ?? null;
 }
 
-// ---------------------------------------------------------------- alerts (spec §7.9, §12.10)
 export function AlertsSheet() {
   const s = useStore();
   const t = useAppTheme();
@@ -30,12 +36,12 @@ export function AlertsSheet() {
         <Text variant="titleLarge" accessibilityRole="header">
           Notifikasi
         </Text>
-        <Button hitSlop={HIT} mode="text" icon="account-circle" onPress={() => s.go({ view: 'account' })}>
-          Akun
+        <Button hitSlop={HIT} variant="ghost" onPress={() => s.go({ view: 'account' })}>
+          <MaterialCommunityIcons name="account-circle" size={18} color={t.colors.primary} />
+          <Text>Akun</Text>
         </Button>
       </View>
-      {/* Weekly contribution summary. Counts come from this session; no contract endpoint yet. */}
-      <View style={[styles.card, { backgroundColor: t.colors.surfaceContainer, flexDirection: 'row', alignItems: 'center' }]}>
+      <Card variant="filled" className="flex-row items-center">
         <MaterialCommunityIcons name="trophy-award" size={32} color={t.colors.primary} />
         <View style={{ flex: 1 }}>
           <Text variant="titleMedium">{mineCount >= 5 ? 'Pelapor Aktif' : 'Warga Baru'}</Text>
@@ -43,29 +49,37 @@ export function AlertsSheet() {
             Minggu ini: {mineCount} laporan, {votes} kali memastikan.
           </Muted>
         </View>
-      </View>
+      </Card>
       <View style={{ gap: 8 }}>
         <SectionLabel>Area pantauan</SectionLabel>
         <View style={styles.buttonsRow}>
           {s.subscriptions.map((sub) => {
             const lvl = subRisk(s, sub);
             return (
-              <Chip key={sub.id} mode="outlined" icon="bell-outline" onPress={() => s.go({ view: 'subscriptions' })}>
-                {sub.name}
-                {lvl ? ` · ${RISK_LABEL[lvl]}` : ''}
-              </Chip>
+              <Pressable key={sub.id} onPress={() => s.go({ view: 'subscriptions' })} accessibilityRole="button">
+                <Badge variant="outline" className="min-h-[32px] px-3">
+                  <MaterialCommunityIcons name="bell-outline" size={16} color={t.colors.onSurfaceVariant} />
+                  <Text>
+                    {sub.name}
+                    {lvl ? ` · ${RISK_LABEL[lvl]}` : ''}
+                  </Text>
+                </Badge>
+              </Pressable>
             );
           })}
-          <Chip hitSlop={CHIP_HIT} mode="outlined" icon="plus" onPress={() => s.runPending({ type: 'watch', center: s.focus })} textStyle={{ color: t.colors.primary }}>
-            Tambah
-          </Chip>
+          <Pressable hitSlop={CHIP_HIT} onPress={() => s.runPending({ type: 'watch', center: s.focus })} accessibilityRole="button">
+            <Badge variant="outline" className="min-h-[32px] px-3">
+              <MaterialCommunityIcons name="plus" size={16} color={t.colors.primary} />
+              <Text style={{ color: t.colors.primary }}>Tambah</Text>
+            </Badge>
+          </Pressable>
         </View>
       </View>
       {s.alerts.length === 0 ? (
         <>
           <Muted>Belum ada notifikasi. Pantau area untuk menerima peringatan.</Muted>
-          <Button hitSlop={HIT} mode="outlined" style={{ alignSelf: 'flex-start' }} onPress={() => s.runPending({ type: 'watch', center: s.focus })}>
-            Pantau area
+          <Button hitSlop={HIT} variant="outline" className="self-start" onPress={() => s.runPending({ type: 'watch', center: s.focus })}>
+            <Text>Pantau area</Text>
           </Button>
         </>
       ) : (
@@ -95,7 +109,6 @@ export function AlertsSheet() {
   );
 }
 
-// ---------------------------------------------------------------- account (spec §7.11)
 export function AccountSheet() {
   const s = useStore();
   const auth = useAuth();
@@ -105,8 +118,8 @@ export function AccountSheet() {
     return (
       <>
         <SheetHeader title="Akun" onClose={s.back} />
-        <Button hitSlop={HIT} mode="contained" onPress={() => s.need({ type: 'alerts' }, 'melihat notifikasi')}>
-          Masuk
+        <Button hitSlop={HIT} variant="default" onPress={() => s.need({ type: 'alerts' }, 'melihat notifikasi')}>
+          <Text>Masuk</Text>
         </Button>
       </>
     );
@@ -115,11 +128,14 @@ export function AccountSheet() {
     <>
       <SheetHeader title="Akun" onClose={s.back} />
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16 }}>
-        {auth.user.photoUrl ? (
-          <Avatar.Image size={48} source={{ uri: auth.user.photoUrl }} />
-        ) : (
-          <Avatar.Text size={48} label={auth.user.name.slice(0, 1).toUpperCase()} style={{ backgroundColor: t.colors.primary }} />
-        )}
+        <Avatar alt={auth.user.name} className="h-12 w-12">
+          {auth.user.photoUrl ? <AvatarImage source={{ uri: auth.user.photoUrl }} /> : null}
+          <AvatarFallback>
+            <Text variant="titleMedium" className="text-primary-foreground">
+              {auth.user.name.slice(0, 1).toUpperCase()}
+            </Text>
+          </AvatarFallback>
+        </Avatar>
         <View style={{ flex: 1 }}>
           <Text variant="titleMedium">{auth.user.name}</Text>
           <Muted>{auth.user.email}</Muted>
@@ -133,31 +149,37 @@ export function AccountSheet() {
         <Row icon="bell-outline" title="Notifikasi" onPress={() => s.go({ view: 'alerts' })} />
         <Row icon="information-outline" title="Tentang aplikasi" onPress={() => s.go({ view: 'about' })} />
       </View>
-      <Button hitSlop={HIT} mode="outlined" icon="logout" style={{ alignSelf: 'flex-start' }} onPress={() => setConfirm(true)}>
-        Keluar
+      <Button hitSlop={HIT} variant="outline" className="self-start" onPress={() => setConfirm(true)}>
+        <MaterialCommunityIcons name="logout" size={18} color={t.colors.primary} />
+        <Text>Keluar</Text>
       </Button>
-      <Portal>
-        <Dialog visible={confirm} onDismiss={() => setConfirm(false)}>
-          <Dialog.Title>Keluar dari akun?</Dialog.Title>
-          <Dialog.Actions>
-            <Button hitSlop={HIT} onPress={() => setConfirm(false)}>Batal</Button>
-            <Button hitSlop={HIT}
+      <Dialog open={confirm} onOpenChange={setConfirm}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Keluar dari akun?</DialogTitle>
+          </DialogHeader>
+          <DialogFooter>
+            <Button hitSlop={HIT} variant="ghost" onPress={() => setConfirm(false)}>
+              <Text>Batal</Text>
+            </Button>
+            <Button
+              hitSlop={HIT}
+              variant="ghost"
               onPress={async () => {
                 setConfirm(false);
                 await auth.signOut();
-                s.home(); // account-only sheets close
+                s.home();
               }}
             >
-              Keluar
+              <Text>Keluar</Text>
             </Button>
-          </Dialog.Actions>
-        </Dialog>
-      </Portal>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }
 
-// ---------------------------------------------------------------- subscriptions (spec §7.10)
 const RADII = [
   { value: '500', label: '500 m' },
   { value: '1000', label: '1 km' },
@@ -168,7 +190,6 @@ export function SubscriptionsSheet() {
   const s = useStore();
   const t = useAppTheme();
   const e = s.nav.current as Extract<SheetEntry, { view: 'subscriptions' }>;
-  const [menu, setMenu] = useState<string | null>(null);
   const [name, setName] = useState(e.add?.name ?? '');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -178,11 +199,9 @@ export function SubscriptionsSheet() {
       s.mapApi.current?.flyTo(e.add.center, false);
       setName(e.add.name ?? '');
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [e.add?.center.lat, e.add?.center.lon]);
 
   const remove = async (sub: Subscription) => {
-    setMenu(null);
     try {
       await ApiService.deleteSubscription(sub.id);
       s.refreshAccountData();
@@ -204,7 +223,24 @@ export function SubscriptionsSheet() {
       <>
         <SheetHeader title="Tambah area pantauan" onClose={s.back} />
         <Muted>Geser peta untuk menaruh lingkaran di area yang ingin kamu pantau.</Muted>
-        <SegmentedButtons value={String(s.subRadius)} onValueChange={(v) => s.setSubRadius(Number(v))} buttons={RADII.map((r) => ({ ...r, showSelectedCheck: true }))} />
+        <ToggleGroup
+          type="single"
+          value={String(s.subRadius)}
+          onValueChange={(v) => {
+            if (v) s.setSubRadius(Number(v));
+          }}
+        >
+          {RADII.map((r, idx) => (
+            <ToggleGroupItem
+              key={r.value}
+              value={r.value}
+              className={idx > 0 ? 'border-l border-input' : undefined}
+            >
+              {String(s.subRadius) === r.value ? <MaterialCommunityIcons name="check" size={16} color={t.colors.onSecondaryContainer} /> : null}
+              <Text>{r.label}</Text>
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
         <BottomSheetTextInput
           value={name}
           onChangeText={setName}
@@ -215,8 +251,9 @@ export function SubscriptionsSheet() {
           style={{ minHeight: 56, borderWidth: 1, borderColor: t.colors.outline, borderRadius: 4, paddingHorizontal: 16, fontSize: 16, color: t.colors.onSurface }}
         />
         {error ? <InlineError message={error} /> : null}
-        <Button hitSlop={HIT}
-          mode="contained"
+        <Button
+          hitSlop={HIT}
+          variant="default"
           loading={saving}
           disabled={!name.trim() || saving}
           onPress={async () => {
@@ -234,7 +271,7 @@ export function SubscriptionsSheet() {
             }
           }}
         >
-          Simpan
+          <Text>Simpan</Text>
         </Button>
       </>
     );
@@ -257,17 +294,28 @@ export function SubscriptionsSheet() {
               trailing={
                 <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                   {lvl ? <RiskBadge level={lvl} small /> : null}
-                  <Menu visible={menu === sub.id} onDismiss={() => setMenu(null)} anchor={<IconButton icon="dots-vertical" accessibilityLabel={`Pilihan untuk ${sub.name}`} onPress={() => setMenu(sub.id)} />}>
-                    <Menu.Item leadingIcon="delete-outline" title="Hapus" onPress={() => remove(sub)} />
-                  </Menu>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button variant="ghost" size="icon" accessibilityLabel={`Pilihan untuk ${sub.name}`}>
+                        <MaterialCommunityIcons name="dots-vertical" size={22} color={t.colors.onSurfaceVariant} />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem onPress={() => remove(sub)}>
+                        <MaterialCommunityIcons name="delete-outline" size={20} color={t.colors.onSurfaceVariant} />
+                        <Text>Hapus</Text>
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                 </View>
               }
             />
           );
         })}
       </View>
-      <Button hitSlop={HIT} mode="contained" icon="plus" style={{ alignSelf: 'flex-start' }} onPress={() => s.dispatch({ type: 'replace', to: { view: 'subscriptions', add: { center: s.focus } }, snap: 1 })}>
-        Tambah area
+      <Button hitSlop={HIT} variant="default" className="self-start" onPress={() => s.dispatch({ type: 'replace', to: { view: 'subscriptions', add: { center: s.focus } }, snap: 1 })}>
+        <MaterialCommunityIcons name="plus" size={18} color={t.colors.onPrimary} />
+        <Text>Tambah area</Text>
       </Button>
     </>
   );

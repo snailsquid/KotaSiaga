@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import { Pressable, View } from 'react-native';
-import { Button, Checkbox, Divider, RadioButton, Text } from 'react-native-paper';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { BottomSheetTextInput } from '@gorhom/bottom-sheet';
 import { useAuth } from '../auth/AuthProvider';
@@ -14,10 +13,14 @@ import { config } from '../config';
 import { isActive, matchesFilter, useStore } from '../state/AppStore';
 import type { Filters, SheetEntry, StatusFilter } from '../state/types';
 import { RiskBadge } from '../components/RiskBadge';
+import { Button } from '../components/ui/button';
+import { Checkbox } from '../components/ui/checkbox';
+import { RadioGroup, RadioGroupItem } from '../components/ui/radio-group';
+import { Separator } from '../components/ui/separator';
+import { Text } from '../components/ui/text';
 import { DISASTER_LABEL } from '../map/KsMap';
 import { Muted, ReportRow, SheetHeader, styles, useAppTheme, HIT } from './common';
 
-// ---------------------------------------------------------------- sign_in (spec §8)
 const TEST_EMAIL = 'warga.uji@example.com';
 
 export function SignInSheet() {
@@ -32,7 +35,6 @@ export function SignInSheet() {
   const t = useAppTheme();
 
   const done = () => {
-    // Land exactly where the user was, then continue the action by itself (spec §8.2).
     s.dispatch({ type: 'back' });
     s.runPending(e.pending);
   };
@@ -76,12 +78,12 @@ export function SignInSheet() {
       {input('email', 'Email', { keyboardType: 'email-address', autoCapitalize: 'none', autoComplete: 'email', maxLength: 254 })}
       {input('password', 'Kata sandi', { secureTextEntry: true, autoCapitalize: 'none', autoComplete: mode === 'login' ? 'password' : 'new-password' })}
       {failure ? <InlineErrorText message={failure} /> : null}
-      <Button hitSlop={HIT} mode="contained" loading={busy} disabled={busy} onPress={submit}>
-        {mode === 'login' ? 'Masuk' : 'Daftar dan masuk'}
+      <Button hitSlop={HIT} variant="default" loading={busy} disabled={busy} onPress={submit}>
+        <Text>{mode === 'login' ? 'Masuk' : 'Daftar dan masuk'}</Text>
       </Button>
       <Button
         hitSlop={HIT}
-        mode="text"
+        variant="ghost"
         disabled={busy}
         onPress={() => {
           setMode(mode === 'login' ? 'register' : 'login');
@@ -89,14 +91,12 @@ export function SignInSheet() {
           setFailure(null);
         }}
       >
-        {mode === 'login' ? 'Belum punya akun? Daftar' : 'Sudah punya akun? Masuk'}
+        <Text>{mode === 'login' ? 'Belum punya akun? Daftar' : 'Sudah punya akun? Masuk'}</Text>
       </Button>
       {auth.googleAvailable ? (
         <Button
           hitSlop={HIT}
-          mode="outlined"
-          icon={() => <MaterialCommunityIcons name="google" size={18} color={t.colors.onSurface} />}
-          textColor={t.colors.onSurface}
+          variant="outline"
           disabled={busy}
           onPress={async () => {
             setBusy(true);
@@ -109,11 +109,12 @@ export function SignInSheet() {
             done();
           }}
         >
-          Masuk dengan Google (demo)
+          <MaterialCommunityIcons name="google" size={18} color={t.colors.onSurface} />
+          <Text style={{ color: t.colors.onSurface }}>Masuk dengan Google (demo)</Text>
         </Button>
       ) : null}
-      <Button hitSlop={HIT} mode="text" onPress={() => s.back()} disabled={busy}>
-        Nanti saja
+      <Button hitSlop={HIT} variant="ghost" onPress={() => s.back()} disabled={busy}>
+        <Text>Nanti saja</Text>
       </Button>
     </>
   );
@@ -128,7 +129,6 @@ function InlineErrorText({ message }: { message: string }) {
   );
 }
 
-// ---------------------------------------------------------------- report_list (spec §7.7)
 const PAGE = 20;
 export function ListSheet() {
   const s = useStore();
@@ -149,8 +149,8 @@ export function ListSheet() {
         filtered ? (
           <>
             <Muted>Tidak ada laporan yang cocok dengan filter.</Muted>
-            <Button hitSlop={HIT} mode="outlined" style={{ alignSelf: 'flex-start' }} onPress={() => s.setFilters({ cats: [], status: 'all' })}>
-              Hapus filter
+            <Button hitSlop={HIT} variant="outline" className="self-start" onPress={() => s.setFilters({ cats: [], status: 'all' })}>
+              <Text>Hapus filter</Text>
             </Button>
           </>
         ) : (
@@ -162,8 +162,8 @@ export function ListSheet() {
             <ReportRow key={r.id} r={r} />
           ))}
           {shown < list.length ? (
-            <Button hitSlop={HIT} mode="text" onPress={() => setShown((n) => n + PAGE)}>
-              Muat lebih banyak
+            <Button hitSlop={HIT} variant="ghost" onPress={() => setShown((n) => n + PAGE)}>
+              <Text>Muat lebih banyak</Text>
             </Button>
           ) : null}
         </View>
@@ -172,7 +172,6 @@ export function ListSheet() {
   );
 }
 
-// ---------------------------------------------------------------- filter sheet (spec §13)
 const STATUS: [StatusFilter, string][] = [
   ['all', 'Semua'],
   ['verified', 'Sudah dipastikan'],
@@ -191,8 +190,8 @@ export function FilterSheet() {
         <Text variant="titleLarge" accessibilityRole="header">
           Filter laporan
         </Text>
-        <Button hitSlop={HIT} mode="text" onPress={() => setDraft({ cats: [], status: 'all' })}>
-          Atur ulang
+        <Button hitSlop={HIT} variant="ghost" onPress={() => setDraft({ cats: [], status: 'all' })}>
+          <Text>Atur ulang</Text>
         </Button>
       </View>
       <View accessibilityRole="list" accessibilityLabel="Jenis kejadian">
@@ -219,40 +218,58 @@ export function FilterSheet() {
               </Text>
               <Muted>{count}</Muted>
               <View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
-                <Checkbox status={on ? 'checked' : 'unchecked'} onPress={toggle} />
+                <Checkbox checked={on} onCheckedChange={toggle} />
               </View>
             </Pressable>
           );
         })}
       </View>
-      <Divider />
+      <Separator />
       <View>
         <Text variant="titleSmall" style={{ color: t.colors.onSurfaceVariant, paddingBottom: 4 }}>
           Status
         </Text>
-        <RadioButton.Group value={draft.status} onValueChange={(v) => setDraft({ ...draft, status: v as StatusFilter })}>
-          {STATUS.map(([v, l]) => (
-            <RadioButton.Item key={v} value={v} label={l} labelVariant="bodyLarge" style={{ paddingHorizontal: 0, minHeight: 56 }} />
-          ))}
-        </RadioButton.Group>
+        <RadioGroup value={draft.status} onValueChange={(v) => setDraft({ ...draft, status: v as StatusFilter })}>
+          {STATUS.map(([v, l]) => {
+            const checked = draft.status === v;
+            return (
+              <Pressable
+                key={v}
+                onPress={() => setDraft({ ...draft, status: v })}
+                accessibilityRole="radio"
+                accessibilityState={{ checked }}
+                android_ripple={{ color: t.colors.surfaceContainerHighest }}
+                style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 56 }}
+              >
+                <Text variant="bodyLarge" style={{ flex: 1 }}>
+                  {l}
+                </Text>
+                <View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+                  <RadioGroupItem value={v} />
+                </View>
+              </Pressable>
+            );
+          })}
+        </RadioGroup>
       </View>
-      <Button hitSlop={HIT}
-        mode="contained"
+      <Button
+        hitSlop={HIT}
+        variant="default"
         disabled={n === 0}
         onPress={() => {
           s.setFilters(draft);
           s.home();
         }}
       >
-        {n === 0 ? 'Tidak ada laporan' : `Tampilkan ${n} laporan`}
+        <Text>{n === 0 ? 'Tidak ada laporan' : `Tampilkan ${n} laporan`}</Text>
       </Button>
     </>
   );
 }
 
-// ---------------------------------------------------------------- cell (spec §7.2)
 export function CellSheet() {
   const s = useStore();
+  const t = useAppTheme();
   const e = s.nav.current as Extract<SheetEntry, { view: 'cell' }>;
   const cell = s.data.cells.get(e.cellId) ?? null;
   const changedAt = s.data.riskChangedAt.get(e.cellId);
@@ -273,26 +290,28 @@ export function CellSheet() {
           {reports.map((r) => (
             <ReportRow key={r.id} r={r} />
           ))}
-          <Button hitSlop={HIT} mode="text" compact style={{ alignSelf: 'flex-start' }} onPress={() => s.go({ view: 'list' })}>
-            Lihat semua
+          <Button hitSlop={HIT} variant="ghost" size="compact" className="self-start" onPress={() => s.go({ view: 'list' })}>
+            <Text>Lihat semua</Text>
           </Button>
         </View>
       ) : null}
       <View style={styles.buttonsRow}>
-        <Button hitSlop={HIT} mode="contained" icon="directions" onPress={() => s.go({ view: 'route', dest: { kind: 'pin', name: d.street ?? 'Area ini', lat: e.at.lat, lon: e.at.lon }, origin: null })}>
-          Rute ke sini
+        <Button hitSlop={HIT} variant="default" onPress={() => s.go({ view: 'route', dest: { kind: 'pin', name: d.street ?? 'Area ini', lat: e.at.lat, lon: e.at.lon }, origin: null })}>
+          <MaterialCommunityIcons name="directions" size={18} color={t.colors.onPrimary} />
+          <Text>Rute ke sini</Text>
         </Button>
-        <Button hitSlop={HIT} mode="outlined" icon="bell-outline" onPress={() => s.need({ type: 'watch', center: e.at, name: d.street ?? d.district }, 'memantau area')}>
-          Pantau area ini
+        <Button hitSlop={HIT} variant="outline" onPress={() => s.need({ type: 'watch', center: e.at, name: d.street ?? d.district }, 'memantau area')}>
+          <MaterialCommunityIcons name="bell-outline" size={18} color={t.colors.primary} />
+          <Text>Pantau area ini</Text>
         </Button>
       </View>
     </>
   );
 }
 
-// ---------------------------------------------------------------- disaster (spec §7.4)
 export function DisasterSheet() {
   const s = useStore();
+  const t = useAppTheme();
   const e = s.nav.current as Extract<SheetEntry, { view: 'disaster' }>;
   const d = s.data.disasters.find((x) => x.id === e.id);
   if (!d) {
@@ -308,14 +327,14 @@ export function DisasterSheet() {
       <SheetHeader title={DISASTER_LABEL[d.type] ?? 'Sinyal bencana'} subtitle={`Sumber: PetaBencana · mulai ${ago(d.reported_at)}`} onClose={s.home} />
       <Text variant="titleMedium">{d.status === 'active' ? 'Aktif' : `Selesai ${d.resolved_at ? ago(d.resolved_at) : ''}`}</Text>
       <Muted>Area yang terdampak ditandai di peta. Rute yang disarankan otomatis menghindari area ini.</Muted>
-      <Button hitSlop={HIT} mode="contained" icon="directions" style={{ alignSelf: 'flex-start' }} onPress={() => s.go({ view: 'search' })}>
-        Rute menghindari area ini
+      <Button hitSlop={HIT} variant="default" className="self-start" onPress={() => s.go({ view: 'search' })}>
+        <MaterialCommunityIcons name="directions" size={18} color={t.colors.onPrimary} />
+        <Text>Rute menghindari area ini</Text>
       </Button>
     </>
   );
 }
 
-// ---------------------------------------------------------------- first launch (spec §6)
 export function LocationIntroSheet() {
   const s = useStore();
   return (
@@ -328,18 +347,19 @@ export function LocationIntroSheet() {
       {ApiService.isMock && !config.useDeviceLocation ? (
         <Muted variant="bodySmall">Mode demo: posisimu ditaruh di Bandung (dekat Jl. Pasteur).</Muted>
       ) : null}
-      <Button hitSlop={HIT}
-        mode="contained"
+      <Button
+        hitSlop={HIT}
+        variant="default"
         onPress={async () => {
           const ok = await s.requestLocation();
           s.home();
           if (ok && s.me) s.mapApi.current?.flyTo(s.me);
         }}
       >
-        Izinkan lokasi
+        <Text>Izinkan lokasi</Text>
       </Button>
-      <Button hitSlop={HIT} mode="text" onPress={s.home}>
-        Nanti saja
+      <Button hitSlop={HIT} variant="ghost" onPress={s.home}>
+        <Text>Nanti saja</Text>
       </Button>
     </>
   );

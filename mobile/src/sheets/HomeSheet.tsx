@@ -1,6 +1,5 @@
 import React from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
-import { Button, Text } from 'react-native-paper';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { ApiService } from '../api/ApiService';
 import type { Report } from '../api/types';
@@ -10,9 +9,11 @@ import { formatDistance, hourLabel } from '../domain/format';
 import { WEATHER, riskHeadline, riskWhy } from '../domain/risk';
 import { canConfirm, isActive, matchesFilter, placeLabel, useStore } from '../state/AppStore';
 import { RiskBadge } from '../components/RiskBadge';
-import { Muted, Placeholder, ReportRow, SectionLabel, styles, useAppTheme, HIT } from './common';
+import { Button } from '../components/ui/button';
+import { Card } from '../components/ui/card';
+import { Text } from '../components/ui/text';
+import { Muted, Placeholder, ReportRow, SectionLabel, useAppTheme, HIT } from './common';
 
-/** The report nearby that the user can help confirm (spec §12.2). */
 export function useVerifyTarget(): Report | null {
   const s = useStore();
   if (!s.me) return null;
@@ -30,7 +31,7 @@ export function VerifyCard({ r }: { r: Report }) {
   const dist = s.me ? formatDistance(distanceM(s.me, r)) : '';
   const vote = (v: 'confirm' | 'dispute') => s.need({ type: 'vote', id: r.id, vote: v }, 'ikut memastikan laporan');
   return (
-    <View style={[styles.card, { backgroundColor: t.colors.surfaceContainer }]} accessibilityRole="summary">
+    <Card variant="filled" accessibilityRole="summary">
       <View style={{ gap: 4 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
           <MaterialCommunityIcons name="help-circle-outline" size={16} color={t.colors.onSurfaceVariant} />
@@ -39,17 +40,17 @@ export function VerifyCard({ r }: { r: Report }) {
         <Text variant="titleMedium">{cat.ask(placeLabel(r))}</Text>
       </View>
       <View style={{ flexDirection: 'row', gap: 8 }}>
-        <Button hitSlop={HIT} mode="contained" style={{ flex: 1 }} onPress={() => vote('confirm')} disabled={s.busy}>
-          {cat.yes}
+        <Button hitSlop={HIT} variant="default" className="flex-1" onPress={() => vote('confirm')} disabled={s.busy}>
+          <Text>{cat.yes}</Text>
         </Button>
-        <Button hitSlop={HIT} mode="outlined" style={{ flex: 1 }} onPress={() => vote('dispute')} disabled={s.busy}>
-          {cat.no}
+        <Button hitSlop={HIT} variant="outline" className="flex-1" onPress={() => vote('dispute')} disabled={s.busy}>
+          <Text>{cat.no}</Text>
         </Button>
       </View>
-      <Button hitSlop={HIT} mode="text" compact onPress={() => s.dismiss(r.id)} style={{ alignSelf: 'center', marginTop: -4 }}>
-        Tidak tahu
+      <Button hitSlop={HIT} variant="ghost" size="compact" onPress={() => s.dismiss(r.id)} className="-mt-1 self-center">
+        <Text>Tidak tahu</Text>
       </Button>
-    </View>
+    </Card>
   );
 }
 
@@ -74,8 +75,8 @@ export function HomeSheet() {
         <Muted variant="labelMedium">{area}</Muted>
         <Text variant="titleMedium">Masuk untuk melihat risiko, laporan, destinasi wisata, dan kegiatan donor darah</Text>
         <Muted>Data risiko belum tersedia sebelum kamu masuk.</Muted>
-        <Button hitSlop={HIT} mode="contained" style={{ alignSelf: 'flex-start' }} onPress={() => s.go({ view: 'signin', reason: 'melihat peta risiko', pending: { type: 'browse' } })}>
-          Masuk
+        <Button hitSlop={HIT} variant="default" className="self-start" onPress={() => s.go({ view: 'signin', reason: 'melihat peta risiko', pending: { type: 'browse' } })}>
+          <Text>Masuk</Text>
         </Button>
       </View>
     );
@@ -137,18 +138,19 @@ export function HomeSheet() {
             <SectionLabel>Laporan terdekat</SectionLabel>
             {!s.data.loaded ? <Placeholder /> : nearby.length === 0 ? <Muted>Belum ada laporan di area ini.</Muted> : nearby.map((r) => <ReportRow key={r.id} r={r} />)}
             {nearby.length > 0 ? (
-              <Button hitSlop={HIT} mode="text" compact onPress={() => s.go({ view: 'list' })} style={{ alignSelf: 'flex-start' }}>
-                Lihat semua laporan
+              <Button hitSlop={HIT} variant="ghost" size="compact" onPress={() => s.go({ view: 'list' })} className="self-start">
+                <Text>Lihat semua laporan</Text>
               </Button>
             ) : null}
           </View>
-          <Button hitSlop={HIT}
-            mode="outlined"
-            icon="bell-outline"
-            style={{ alignSelf: 'flex-start' }}
+          <Button
+            hitSlop={HIT}
+            variant="outline"
+            className="self-start"
             onPress={() => s.need({ type: 'watch', center: s.focus, name: area }, 'memantau area')}
           >
-            Pantau area ini
+            <MaterialCommunityIcons name="bell-outline" size={18} color={t.colors.primary} />
+            <Text>Pantau area ini</Text>
           </Button>
         </>
       ) : null}
@@ -160,8 +162,8 @@ function Forecast({ w }: { w: NonNullable<ReturnType<typeof useStore>['data']['s
   const t = useAppTheme();
   const max = Math.max(10, ...w.forecast_6h.map((f) => f.rain_mm_h));
   return (
-    <View
-      style={[styles.outlined, { borderColor: t.colors.outlineVariant, backgroundColor: t.colors.surfaceContainerLowest }]}
+    <Card
+      variant="outlined"
       accessible
       accessibilityLabel={`Hujan 6 jam ke depan: ${w.forecast_6h.map((f) => `pukul ${hourLabel(f.at)}, ${Math.round(f.rain_mm_h)} milimeter per jam`).join('; ')}`}
     >
@@ -180,7 +182,7 @@ function Forecast({ w }: { w: NonNullable<ReturnType<typeof useStore>['data']['s
           </View>
         ))}
       </View>
-    </View>
+    </Card>
   );
 }
 

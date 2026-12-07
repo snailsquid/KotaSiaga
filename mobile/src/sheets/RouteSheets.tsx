@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo } from 'react';
 import { Linking, Pressable, StyleSheet, View } from 'react-native';
-import { Banner, Button, IconButton, Text } from 'react-native-paper';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { ApiService } from '../api/ApiService';
 import type { Point, RiskLevel, Route } from '../api/types';
@@ -9,13 +8,15 @@ import { RISK_LABEL, RISK_ORDER } from '../domain/risk';
 import { useStore } from '../state/AppStore';
 import type { PlaceRef, SheetEntry } from '../state/types';
 import { RiskBadge } from '../components/RiskBadge';
+import { Alert } from '../components/ui/alert';
+import { Button } from '../components/ui/button';
+import { Text } from '../components/ui/text';
 import { InlineError, Muted, Placeholder, SheetHeader, useAppTheme, HIT } from './common';
 
 function navUrl(origin: Point, dest: Point) {
   return `https://www.google.com/maps/dir/?api=1&origin=${origin.lat},${origin.lon}&destination=${dest.lat},${dest.lon}&travelmode=driving`;
 }
 
-/** KotaSiaga does not do turn-by-turn; it hands off to the phone's maps app (spec §7.8). */
 function openNavigation(origin: Point, dest: Point) {
   Linking.openURL(navUrl(origin, dest)).catch(() => undefined);
 }
@@ -25,7 +26,6 @@ function useOrigin(origin: PlaceRef | null): Point {
   return origin ?? s.me ?? s.focus;
 }
 
-/** route_plan (spec §7.8). Every recommended route is the safe one; no separate mode (spec §12b.3). */
 export function RouteSheet() {
   const s = useStore();
   const t = useAppTheme();
@@ -34,7 +34,6 @@ export function RouteSheet() {
 
   useEffect(() => {
     s.loadRoutes(origin, e.dest);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [origin.lat, origin.lon, e.dest.lat, e.dest.lon]);
 
   const rr = s.routes.result;
@@ -45,7 +44,6 @@ export function RouteSheet() {
       const pts = rr.routes.flatMap((r) => r.geometry.coordinates.map(([lon, lat]) => ({ lat, lon })));
       s.mapApi.current?.fit(pts);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rr]);
 
   const ordered = rr ? [...rr.routes].sort((a, b) => (a.id === rr.recommended_id ? -1 : b.id === rr.recommended_id ? 1 : 0)) : [];
@@ -63,23 +61,27 @@ export function RouteSheet() {
           />
           <Field icon="map-marker" iconColor={t.colors.error} text={e.dest.name} label="Ke" onPress={() => s.go({ view: 'search', pickFor: { field: 'dest', dest: e.dest, origin: e.origin } })} />
         </View>
-        <IconButton
-          icon="swap-vertical"
+        <Button
+          variant="ghost"
+          size="icon"
           accessibilityLabel="Tukar asal dan tujuan"
           onPress={() => {
             const me: PlaceRef = { kind: 'me', name: 'Lokasi saya', lat: origin.lat, lon: origin.lon };
             const newOrigin = e.dest.kind === 'me' ? null : e.dest;
             s.dispatch({ type: 'replace', to: { view: 'route', origin: newOrigin, dest: e.origin ?? me } });
           }}
-        />
+        >
+          <MaterialCommunityIcons name="swap-vertical" size={24} color={t.colors.onSurfaceVariant} />
+        </Button>
       </View>
 
       {s.routes.loading && !rr ? <Placeholder rows={2} /> : null}
       {s.routes.error ? (
         <View style={{ gap: 8 }}>
           <InlineError message={s.routes.error} onRetry={() => s.loadRoutes(origin, e.dest)} />
-          <Button hitSlop={HIT} mode="outlined" icon="navigation-variant" onPress={() => openNavigation(origin, e.dest)}>
-            Buka di aplikasi navigasi
+          <Button hitSlop={HIT} variant="outline" onPress={() => openNavigation(origin, e.dest)}>
+            <MaterialCommunityIcons name="navigation-variant" size={18} color={t.colors.primary} />
+            <Text>Buka di aplikasi navigasi</Text>
           </Button>
         </View>
       ) : null}
@@ -98,8 +100,9 @@ export function RouteSheet() {
       ))}
 
       {rr ? (
-        <Button hitSlop={HIT} mode="contained" icon="navigation-variant" onPress={() => openNavigation(origin, e.dest)}>
-          Mulai di aplikasi navigasi
+        <Button hitSlop={HIT} variant="default" onPress={() => openNavigation(origin, e.dest)}>
+          <MaterialCommunityIcons name="navigation-variant" size={18} color={t.colors.onPrimary} />
+          <Text>Mulai di aplikasi navigasi</Text>
         </Button>
       ) : null}
     </>
@@ -149,7 +152,6 @@ function RouteCard({ r, recommended, selected, onPress }: { r: Route; recommende
   );
 }
 
-/** Highest current risk along a route, recomputed from the live risk grid. */
 function currentMaxRisk(r: Route, cells: Map<string, { risk_level: RiskLevel }>): RiskLevel {
   let worst: RiskLevel = 'safe';
   const seen = new Set<string>();
@@ -165,6 +167,7 @@ function currentMaxRisk(r: Route, cells: Map<string, { risk_level: RiskLevel }>)
 
 export function RouteDetailSheet() {
   const s = useStore();
+  const t = useAppTheme();
   const e = s.nav.current as Extract<SheetEntry, { view: 'route_detail' }>;
   const origin = useOrigin(e.origin);
   const r = s.routes.result?.routes.find((x) => x.id === e.routeId);
@@ -191,8 +194,9 @@ export function RouteDetailSheet() {
       <>
         <SheetHeader title="Rute" onClose={s.back} closeLabel="Kembali ke daftar rute" />
         <Muted>Rute aman belum tersedia</Muted>
-        <Button hitSlop={HIT} mode="outlined" icon="navigation-variant" onPress={() => openNavigation(origin, e.dest)}>
-          Buka di aplikasi navigasi
+        <Button hitSlop={HIT} variant="outline" onPress={() => openNavigation(origin, e.dest)}>
+          <MaterialCommunityIcons name="navigation-variant" size={18} color={t.colors.primary} />
+          <Text>Buka di aplikasi navigasi</Text>
         </Button>
       </>
     );
@@ -203,15 +207,21 @@ export function RouteDetailSheet() {
   return (
     <>
       <SheetHeader title={`Ke ${e.dest.name}`} subtitle={`${formatDuration(r.duration_s)} · ${formatDistance(r.distance_m)}`} onClose={s.back} closeLabel="Kembali ke daftar rute" />
-      <Banner
-        visible={changed}
-        icon="alert"
-        actions={[{ label: 'Perbarui rute', onPress: () => s.loadRoutes(origin, e.dest) }]}
-        style={{ borderRadius: 12 }}
-        accessibilityLiveRegion="polite"
-      >
-        Risiko di rute ini berubah{now ? `: sekarang ${RISK_LABEL[now]}` : ''}.
-      </Banner>
+      {changed ? (
+        <Alert accessibilityLiveRegion="polite">
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+            <MaterialCommunityIcons name="alert" size={24} color={t.colors.onSurfaceVariant} />
+            <Text variant="bodyMedium" className="flex-1">
+              Risiko di rute ini berubah{now ? `: sekarang ${RISK_LABEL[now]}` : ''}.
+            </Text>
+          </View>
+          <View style={{ flexDirection: 'row', justifyContent: 'flex-end' }}>
+            <Button hitSlop={HIT} variant="ghost" size="compact" onPress={() => s.loadRoutes(origin, e.dest)}>
+              <Text>Perbarui rute</Text>
+            </Button>
+          </View>
+        </Alert>
+      ) : null}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         <RiskBadge level={r.max_risk_level} />
         <Text variant="titleMedium">Kenapa rute ini</Text>
@@ -232,8 +242,9 @@ export function RouteDetailSheet() {
           ))
         )}
       </View>
-      <Button hitSlop={HIT} mode="contained" icon="navigation-variant" onPress={() => openNavigation(origin, e.dest)}>
-        Buka di aplikasi navigasi
+      <Button hitSlop={HIT} variant="default" onPress={() => openNavigation(origin, e.dest)}>
+        <MaterialCommunityIcons name="navigation-variant" size={18} color={t.colors.onPrimary} />
+        <Text>Buka di aplikasi navigasi</Text>
       </Button>
     </>
   );

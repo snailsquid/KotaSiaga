@@ -1,14 +1,15 @@
 import React from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
-import { Badge, Chip, Text, TouchableRipple } from 'react-native-paper';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { CATEGORIES, CATEGORY_ORDER } from '../domain/categories';
 import { clock } from '../domain/format';
 import { filterCount, isActive, matchesFilter, useStore } from '../state/AppStore';
 import { elevation1, riskColors, theme } from '../theme/theme';
+import { Badge } from './ui/badge';
+import { Text } from './ui/text';
 
 const c = theme.colors;
 
-/** MD3 filter chips on the map, led by the "Filter" chip with a count badge (spec §13). */
 export function FilterRow() {
   const s = useStore();
   const n = filterCount(s.filters);
@@ -22,53 +23,51 @@ export function FilterRow() {
       keyboardShouldPersistTaps="handled"
     >
       <View>
-        <Chip
-          icon="tune"
-          mode="flat"
-          elevated
+        <Pressable
           hitSlop={{ top: 6, bottom: 6, left: 0, right: 0 }}
-          selected={n > 0}
-          showSelectedCheck={false}
           onPress={() => s.go({ view: 'filter' })}
+          accessibilityRole="button"
+          accessibilityState={{ selected: n > 0 }}
           accessibilityLabel={n > 0 ? `Filter, ${n} aktif` : 'Filter'}
-          style={[styles.chip, { backgroundColor: n > 0 ? c.secondaryContainer : c.surfaceContainerLow }]}
-          textStyle={styles.chipText}
+          android_ripple={{ color: c.surfaceContainerHighest }}
+          style={[styles.chip, elevation1, { backgroundColor: n > 0 ? c.secondaryContainer : c.surfaceContainerLow }]}
         >
-          Filter
-        </Chip>
+          <MaterialCommunityIcons name="tune" size={18} color={n > 0 ? c.onSecondaryContainer : c.onSurfaceVariant} />
+          <Text variant="labelLarge" style={{ color: n > 0 ? c.onSecondaryContainer : c.onSurface }}>
+            Filter
+          </Text>
+        </Pressable>
         {n > 0 ? (
-          <Badge size={18} style={styles.count} accessibilityElementsHidden importantForAccessibility="no">
-            {n}
-          </Badge>
+          <View style={styles.count} accessibilityElementsHidden importantForAccessibility="no">
+            <Text variant="labelSmall" style={{ color: c.onPrimary }}>
+              {n}
+            </Text>
+          </View>
         ) : null}
       </View>
       {CATEGORY_ORDER.map((k) => {
         const on = s.filters.cats.includes(k);
         return (
-          <Chip
+          <Pressable
             key={k}
-            mode="flat"
-            elevated
             hitSlop={{ top: 6, bottom: 6, left: 0, right: 0 }}
-            selected={on}
-            showSelectedCheck
             onPress={() => s.setFilters({ ...s.filters, cats: on ? s.filters.cats.filter((x) => x !== k) : [...s.filters.cats, k] })}
+            accessibilityRole="button"
             accessibilityState={{ selected: on }}
-            style={[styles.chip, { backgroundColor: on ? c.secondaryContainer : c.surfaceContainerLow }]}
-            textStyle={styles.chipText}
+            android_ripple={{ color: c.surfaceContainerHighest }}
+            style={[styles.chip, elevation1, { backgroundColor: on ? c.secondaryContainer : c.surfaceContainerLow }]}
           >
-            {CATEGORIES[k].label}
-          </Chip>
+            {on ? <MaterialCommunityIcons name="check" size={16} color={c.onSecondaryContainer} /> : null}
+            <Text variant="labelLarge" style={{ color: on ? c.onSecondaryContainer : c.onSurface }}>
+              {CATEGORIES[k].label}
+            </Text>
+          </Pressable>
         );
       })}
     </ScrollView>
   );
 }
 
-/**
- * Status strip under the chips (spec §9): "Diperbarui HH:MM:SS" + MOCK chip; stale and offline
- * replace the time (offline wins). While a filter is on, "Menampilkan N dari M laporan · Hapus".
- */
 export function StatusStrip() {
   const s = useStore();
   const m = s.data.meta;
@@ -77,8 +76,8 @@ export function StatusStrip() {
   const filtered = filterCount(s.filters) > 0;
 
   let text: string | null = m ? `Diperbarui ${clock(m.updated_at)}` : null;
-  let bg = c.surfaceContainer;
-  let fg = c.onSurface;
+  let bg: string = c.surfaceContainer;
+  let fg: string = c.onSurface;
   let a11yAlert = false;
   if (!s.online) {
     text = `Tidak ada koneksi. Menampilkan data terakhir${m ? ' ' + clock(m.updated_at).slice(0, 5) : ''}.`;
@@ -99,11 +98,17 @@ export function StatusStrip() {
           <Text variant="labelMedium">
             Menampilkan {shown.length} dari {active.length} laporan
           </Text>
-          <TouchableRipple onPress={() => s.setFilters({ cats: [], status: 'all' })} accessibilityRole="button" accessibilityLabel="Hapus filter" style={styles.clear}>
+          <Pressable
+            onPress={() => s.setFilters({ cats: [], status: 'all' })}
+            accessibilityRole="button"
+            accessibilityLabel="Hapus filter"
+            android_ripple={{ color: c.surfaceContainerHighest }}
+            style={styles.clear}
+          >
             <Text variant="labelMedium" style={{ color: c.primary }}>
               Hapus
             </Text>
-          </TouchableRipple>
+          </Pressable>
         </View>
       ) : null}
       {text && (!filtered || a11yAlert) ? (
@@ -114,11 +119,11 @@ export function StatusStrip() {
         </View>
       ) : null}
       {m?.source === 'mock' && !filtered ? (
-        <View style={[styles.mock]} accessibilityLabel="Data demo, bukan data asli">
-          <Text variant="labelSmall" style={{ color: c.inverseOnSurface }}>
+        <Badge variant="inverse" accessibilityLabel="Data demo, bukan data asli" className="px-2 py-0.5">
+          <Text variant="labelSmall" className="text-inverse-foreground">
             MOCK
           </Text>
-        </View>
+        </Badge>
       ) : null}
     </View>
   );
@@ -126,11 +131,9 @@ export function StatusStrip() {
 
 const styles = StyleSheet.create({
   row: { paddingHorizontal: 16, gap: 8, paddingVertical: 4, alignItems: 'center' },
-  chip: { height: 32, borderRadius: 8 },
-  chipText: { marginVertical: 0, lineHeight: 20 },
-  count: { position: 'absolute', right: -4, top: -6, backgroundColor: c.primary, color: c.onPrimary },
+  chip: { height: 32, borderRadius: 8, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  count: { position: 'absolute', right: -4, top: -6, minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 4, backgroundColor: c.primary, alignItems: 'center', justifyContent: 'center' },
   strip: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 16, flexWrap: 'wrap' },
   pill: { paddingVertical: 4, paddingHorizontal: 10, borderRadius: 8, ...elevation1 },
   clear: { minHeight: 32, minWidth: 48, paddingHorizontal: 8, justifyContent: 'center', alignItems: 'center', borderRadius: 16 },
-  mock: { paddingVertical: 2, paddingHorizontal: 8, borderRadius: 8, backgroundColor: c.inverseSurface },
 });

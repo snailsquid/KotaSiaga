@@ -1,15 +1,18 @@
 import React from 'react';
 import { View } from 'react-native';
-import { Button, Chip, ProgressBar, Text } from 'react-native-paper';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { CATEGORIES, CONFIRM_RADIUS_M, CONFIRM_TARGET, SEVERITY_LABEL } from '../domain/categories';
 import { distanceM } from '../domain/geo';
 import { ago, expiresIn, formatDistance } from '../domain/format';
 import { isActive, placeLabel, reportTitle, useStore } from '../state/AppStore';
 import type { SheetEntry } from '../state/types';
+import { Badge } from '../components/ui/badge';
+import { Button } from '../components/ui/button';
+import { Card } from '../components/ui/card';
+import { Progress } from '../components/ui/progress';
+import { Text } from '../components/ui/text';
 import { InlineError, Muted, SheetHeader, styles, useAppTheme, HIT } from './common';
 
-/** Report detail (spec §7.3 with §12.1, §12.3, §12b.2). */
 export function ReportSheet() {
   const s = useStore();
   const t = useAppTheme();
@@ -42,19 +45,18 @@ export function ReportSheet() {
     <View style={{ gap: 16, opacity: expired ? 0.6 : 1 }}>
       <SheetHeader title={reportTitle(r)} subtitle={[cat.label, place, dist].filter(Boolean).join(' · ')} onClose={s.home} />
       <View style={styles.buttonsRow}>
-        <Chip mode="outlined" compact>
-          Keparahan: {SEVERITY_LABEL[r.severity]}
-        </Chip>
-        <Chip mode="outlined" compact>
-          Dilaporkan {ago(r.created_at)}
-        </Chip>
+        <Badge variant="outline">
+          <Text>Keparahan: {SEVERITY_LABEL[r.severity]}</Text>
+        </Badge>
+        <Badge variant="outline">
+          <Text>Dilaporkan {ago(r.created_at)}</Text>
+        </Badge>
       </View>
-      {/* Public reports are anonymous (spec §12.8). Reporter level is not in the contract yet. */}
       <Muted>
         Oleh {mine ? 'kamu' : 'Warga'} · {expired ? 'sudah berakhir' : `otomatis hilang ${expiresIn(r.expires_at)}`}
       </Muted>
 
-      <View style={[styles.card, { backgroundColor: t.colors.surfaceContainer }]}>
+      <Card variant="filled">
         {expired ? (
           <Text variant="titleMedium" accessibilityLiveRegion="polite">
             Laporan ini sudah kedaluwarsa
@@ -72,7 +74,7 @@ export function ReportSheet() {
             <Text variant="titleMedium">
               Dipastikan {Math.min(conf, CONFIRM_TARGET)} dari {CONFIRM_TARGET} warga
             </Text>
-            <ProgressBar progress={Math.min(1, conf / CONFIRM_TARGET)} color={t.colors.primary} style={{ height: 4, borderRadius: 2, backgroundColor: t.colors.secondaryContainer }} accessibilityLabel="Kemajuan konfirmasi" />
+            <Progress value={Math.min(100, (conf / CONFIRM_TARGET) * 100)} accessibilityLabel="Kemajuan konfirmasi" />
             <Muted>Laporan ini tampil sebagai belum pasti sampai {CONFIRM_TARGET} warga di sekitar lokasi membenarkannya.</Muted>
           </View>
         )}
@@ -81,11 +83,11 @@ export function ReportSheet() {
           <>
             <Text variant="titleMedium">{cat.ask(place)}</Text>
             <View style={{ flexDirection: 'row', gap: 8 }}>
-              <Button hitSlop={HIT} mode="contained" style={{ flex: 1 }} onPress={() => send('confirm')} disabled={s.busy}>
-                {cat.yes}
+              <Button hitSlop={HIT} variant="default" className="flex-1" onPress={() => send('confirm')} disabled={s.busy}>
+                <Text>{cat.yes}</Text>
               </Button>
-              <Button hitSlop={HIT} mode="outlined" style={{ flex: 1 }} onPress={() => send('dispute')} disabled={s.busy}>
-                {cat.no}
+              <Button hitSlop={HIT} variant="outline" className="flex-1" onPress={() => send('dispute')} disabled={s.busy}>
+                <Text>{cat.no}</Text>
               </Button>
             </View>
           </>
@@ -102,15 +104,16 @@ export function ReportSheet() {
           </Text>
         ) : null}
         {mine && !expired ? <Muted>Ini laporanmu. Warga di sekitar sedang diminta memastikan, kami kabari kalau sudah dipastikan.</Muted> : null}
-      </View>
+      </Card>
 
-      <Button hitSlop={HIT}
-        mode="outlined"
-        icon="share-variant"
-        style={{ alignSelf: 'flex-start' }}
+      <Button
+        hitSlop={HIT}
+        variant="outline"
+        className="self-start"
         onPress={() => s.share(`${cat.label}: ${reportTitle(r)} di ${place} (KotaSiaga)\nhttps://www.google.com/maps/search/?api=1&query=${r.lat},${r.lon}`)}
       >
-        Bagikan
+        <MaterialCommunityIcons name="share-variant" size={18} color={t.colors.primary} />
+        <Text>Bagikan</Text>
       </Button>
     </View>
   );

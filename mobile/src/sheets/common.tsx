@@ -1,20 +1,21 @@
 import React from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
-import { IconButton, Text, useTheme } from 'react-native-paper';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import type { Report } from '../api/types';
 import { CATEGORIES, CONFIRM_TARGET } from '../domain/categories';
 import { distanceM } from '../domain/geo';
 import { formatDistance } from '../domain/format';
 import { placeLabel, reportTitle, useStore } from '../state/AppStore';
-import type { AppTheme } from '../theme/theme';
+import { theme, type AppTheme } from '../theme/theme';
+import { Alert } from '../components/ui/alert';
+import { Button } from '../components/ui/button';
+import { Text } from '../components/ui/text';
 
-/** Expands 40 dp MD3 buttons and 32 dp chips to at least 44 dp touch targets (spec §11). */
 export const HIT = { top: 4, bottom: 4, left: 0, right: 0 };
 export const CHIP_HIT = { top: 6, bottom: 6, left: 0, right: 0 };
 
-export function useAppTheme() {
-  return useTheme<AppTheme>();
+export function useAppTheme(): AppTheme {
+  return theme;
 }
 
 export function SheetHeader({ title, subtitle, onClose, closeLabel = 'Tutup' }: { title: string; subtitle?: string; onClose?: () => void; closeLabel?: string }) {
@@ -32,7 +33,9 @@ export function SheetHeader({ title, subtitle, onClose, closeLabel = 'Tutup' }: 
         ) : null}
       </View>
       {onClose ? (
-        <IconButton icon="close" mode="contained" containerColor={t.colors.surfaceContainerHighest} iconColor={t.colors.onSurfaceVariant} accessibilityLabel={closeLabel} onPress={onClose} style={{ margin: 0 }} />
+        <Button variant="surfaceHighest" size="icon" accessibilityLabel={closeLabel} onPress={onClose}>
+          <MaterialCommunityIcons name="close" size={20} color={t.colors.onSurfaceVariant} />
+        </Button>
       ) : null}
     </View>
   );
@@ -56,7 +59,6 @@ export function Muted({ children, variant = 'bodyMedium' as const, style }: { ch
   );
 }
 
-/** MD3 list item: 72 dp two-line row, whole row is the touch target. */
 export function Row({ icon, title, subtitle, trailing, onPress, a11y, bold }: { icon: string; title: string; subtitle?: string; trailing?: React.ReactNode; onPress?: () => void; a11y?: string; bold?: boolean }) {
   const t = useAppTheme();
   return (
@@ -83,7 +85,6 @@ export function Row({ icon, title, subtitle, trailing, onPress, a11y, bold }: { 
   );
 }
 
-/** "Perlu dipastikan (1/3)" / "Dipastikan 5 warga". Never "Menunggu" (spec §12b.2). */
 export function statusShort(r: Report) {
   const n = r.confirm_count ?? 0;
   if (r.status === 'expired') return 'Kedaluwarsa';
@@ -109,7 +110,7 @@ export function ReportRow({ r }: { r: Report }) {
 export function InlineError({ message, onRetry }: { message: string; onRetry?: () => void }) {
   const t = useAppTheme();
   return (
-    <View style={[styles.err, { backgroundColor: t.colors.errorContainer }]} accessibilityRole="alert" accessibilityLiveRegion="polite">
+    <Alert variant="destructive" accessibilityLiveRegion="polite" className="flex-row items-center gap-2 py-1 pl-4 pr-1">
       <Text variant="bodyMedium" style={{ color: t.colors.onErrorContainer, flex: 1 }}>
         {message}
       </Text>
@@ -118,11 +119,10 @@ export function InlineError({ message, onRetry }: { message: string; onRetry?: (
           Coba lagi
         </Text>
       ) : null}
-    </View>
+    </Alert>
   );
 }
 
-/** Placeholder rows while loading: loading never blocks the map (spec §1.5). */
 export function Placeholder({ rows = 3 }: { rows?: number }) {
   const t = useAppTheme();
   return (

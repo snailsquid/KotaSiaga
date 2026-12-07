@@ -1,6 +1,6 @@
 import React from 'react';
 import { Keyboard, View } from 'react-native';
-import { IconButton } from 'react-native-paper';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { ApiService, type PlaceEntry } from '../api/ApiService';
 import { CATEGORIES } from '../domain/categories';
 import { distanceM } from '../domain/geo';
@@ -8,13 +8,14 @@ import { formatDistance } from '../domain/format';
 import { slotsLabel, tourismCategory } from '../domain/partners';
 import { isActive, placeLabel, reportTitle, useStore } from '../state/AppStore';
 import type { PlaceRef, SheetEntry } from '../state/types';
-import { Muted, Row, SectionLabel, statusShort } from './common';
+import { Button } from '../components/ui/button';
+import { Muted, Row, SectionLabel, statusShort, useAppTheme } from './common';
 
 const KIND_ICON: Record<string, string> = { place: 'map-marker-outline', tourism: 'camera-outline', donor: 'water', pin: 'map-marker', me: 'crosshairs-gps', subscription: 'bell-outline' };
 
-/** Search lives in the sheet at full height (spec §5.1). Routes start here (spec §12b.3). */
 export function SearchSheet({ query }: { query: string }) {
   const s = useStore();
+  const t = useAppTheme();
   const entry = s.nav.current as Extract<SheetEntry, { view: 'search' }>;
   const from = s.me ?? s.focus;
   const q = query.trim().toLowerCase();
@@ -33,7 +34,6 @@ export function SearchSheet({ query }: { query: string }) {
       s.home();
       return;
     }
-    // Picking a result closes search and opens that item (spec §5.1).
     s.dispatch({ type: 'replace', to: { view: 'place', place: p } });
     s.mapApi.current?.flyTo(p);
   };
@@ -71,7 +71,11 @@ export function SearchSheet({ query }: { query: string }) {
                   title={p.name}
                   subtitle={[p.address, dist(p)].filter(Boolean).join(' · ')}
                   onPress={() => pickPlace(p)}
-                  trailing={<IconButton icon="close" size={20} accessibilityLabel={`Hapus ${p.name} dari riwayat`} onPress={() => s.removeRecent(p)} />}
+                  trailing={
+                    <Button variant="ghost" size="icon" accessibilityLabel={`Hapus ${p.name} dari riwayat`} onPress={() => s.removeRecent(p)}>
+                      <MaterialCommunityIcons name="close" size={20} color={t.colors.onSurfaceVariant} />
+                    </Button>
+                  }
                 />
               ))}
             </>

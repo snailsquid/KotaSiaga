@@ -1,17 +1,17 @@
 import React, { useRef } from 'react';
 import { Linking, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
-import { Checkbox, Divider, FAB, Text } from 'react-native-paper';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 import Animated, { useAnimatedStyle, type SharedValue } from 'react-native-reanimated';
 import { useStore } from '../state/AppStore';
-import { riskColors, theme } from '../theme/theme';
+import { elevation3, riskColors, theme } from '../theme/theme';
 import type { Layers } from '../state/types';
+import { Button } from './ui/button';
+import { Checkbox } from './ui/checkbox';
+import { Separator } from './ui/separator';
+import { Text } from './ui/text';
 
 const c = theme.colors;
 
-/**
- * Map buttons on the right edge + the extended "Lapor" FAB. They ride on top of the sheet
- * (spec §2: slide up with the sheet, hidden at full height; "Lapor" only at peek).
- */
 export function MapControls({ sheetTop, visible, showLapor, layersOpen, onToggleLayers }: { sheetTop: SharedValue<number>; visible: boolean; showLapor: boolean; layersOpen: boolean; onToggleLayers: () => void }) {
   const s = useStore();
   const { height } = useWindowDimensions();
@@ -31,34 +31,44 @@ export function MapControls({ sheetTop, visible, showLapor, layersOpen, onToggle
     }
     if (!s.me) return;
     s.mapApi.current?.flyTo(s.me, true);
-    // Second tap: follow mode. Heading rotation is not implemented yet (see README).
     if (follow.current) s.showToast('Mengikuti lokasimu');
     follow.current = !follow.current;
   };
 
   return (
     <Animated.View style={[styles.wrap, style]} pointerEvents="box-none">
-      <FAB
-        icon="layers"
-        customSize={44}
+      <Button
         variant="surface"
+        size="fabSm"
         onPress={onToggleLayers}
         accessibilityLabel="Lapisan peta"
         accessibilityState={{ expanded: layersOpen }}
-        style={[styles.small, { backgroundColor: c.surfaceContainerHigh }]}
-        color={c.onSurfaceVariant}
-      />
-      <FAB icon="crosshairs-gps" variant="surface" onPress={locate} accessibilityLabel="Lokasi saya" style={{ backgroundColor: c.surfaceContainerHigh }} color={c.primary} />
+        style={[styles.small, elevation3]}
+      >
+        <MaterialCommunityIcons name="layers" size={22} color={c.onSurfaceVariant} />
+      </Button>
+      <Button
+        variant="surface"
+        size="fab"
+        onPress={locate}
+        accessibilityLabel="Lokasi saya"
+        style={elevation3}
+      >
+        <MaterialCommunityIcons name="crosshairs-gps" size={24} color={c.primary} />
+      </Button>
       {showLapor ? (
-        <FAB
-          icon="map-marker-plus-outline"
-          label="Lapor"
-          variant="primary"
+        <Button
+          variant="tonal"
+          size="fabExtended"
           onPress={() => s.go({ view: 'quick' })}
           accessibilityLabel="Lapor kejadian"
-          style={{ backgroundColor: c.primaryContainer }}
-          color={c.onPrimaryContainer}
-        />
+          style={elevation3}
+        >
+          <MaterialCommunityIcons name="map-marker-plus-outline" size={22} color={c.onPrimaryContainer} />
+          <Text variant="labelLarge" style={{ color: c.onPrimaryContainer }}>
+            Lapor
+          </Text>
+        </Button>
       ) : null}
     </Animated.View>
   );
@@ -72,7 +82,6 @@ const LAYER_ROWS: { key: keyof Layers; label: string; unavailable?: boolean }[] 
   { key: 'donor', label: 'Kegiatan donor darah (DonorKita)' },
 ];
 
-/** "Lapisan" card over the map, not the main sheet (spec §4.4). Closes on tap outside. */
 export function LayersMenu({ sheetTop, onClose }: { sheetTop: SharedValue<number>; onClose: () => void }) {
   const s = useStore();
   const { height } = useWindowDimensions();
@@ -83,21 +92,30 @@ export function LayersMenu({ sheetTop, onClose }: { sheetTop: SharedValue<number
       <Animated.View style={[styles.layers, style]} accessibilityViewIsModal>
         {LAYER_ROWS.map((row) => {
           const unavailable = row.unavailable || (row.key === 'tourism' && s.points.monitorError) || (row.key === 'donor' && s.points.destinationError);
+          const checked = s.layers[row.key] && !unavailable;
+          const toggle = () => {
+            if (!unavailable) s.setLayers({ ...s.layers, [row.key]: !s.layers[row.key] });
+          };
           return (
-          <Checkbox.Item
-            key={row.key}
-            label={unavailable ? `${row.label} · Data belum tersedia` : row.label}
-            status={s.layers[row.key] && !unavailable ? 'checked' : 'unchecked'}
-            disabled={unavailable}
-            onPress={() => s.setLayers({ ...s.layers, [row.key]: !s.layers[row.key] })}
-            position="leading"
-            labelVariant="labelLarge"
-            style={styles.layerRow}
-            labelStyle={{ textAlign: 'left' }}
-          />
+            <Pressable
+              key={row.key}
+              onPress={toggle}
+              disabled={unavailable}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked, disabled: unavailable }}
+              android_ripple={{ color: c.surfaceContainerHighest }}
+              style={[styles.layerRow, unavailable && { opacity: 0.5 }]}
+            >
+              <View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+                <Checkbox checked={checked} disabled={unavailable} onCheckedChange={toggle} />
+              </View>
+              <Text variant="labelLarge" className="flex-1 text-left">
+                {unavailable ? `${row.label} · Data belum tersedia` : row.label}
+              </Text>
+            </Pressable>
           );
         })}
-        <Divider style={{ marginVertical: 8 }} />
+        <Separator className="my-2" />
         <View style={styles.legend} accessible accessibilityLabel="Keterangan: lingkaran terisi berarti sudah dipastikan warga. Lingkaran putus-putus berarti perlu dipastikan. Oranye berarti Waspada. Merah berarti Bahaya.">
           <LegendRow swatch={<View style={[styles.dot, { backgroundColor: c.inverseSurface, borderColor: '#FFF', borderStyle: 'solid' }]} />} text="Sudah dipastikan warga" />
           <LegendRow swatch={<View style={[styles.dot, { backgroundColor: '#FFF', borderColor: c.onSurfaceVariant, borderStyle: 'dashed' }]} />} text="Perlu dipastikan" />
@@ -129,7 +147,7 @@ const styles = StyleSheet.create({
     right: 72,
     width: 248,
     backgroundColor: c.surfaceContainer,
-    borderRadius: 4,
+    borderRadius: 12,
     paddingVertical: 8,
     elevation: 3,
     shadowColor: '#000',
@@ -137,7 +155,7 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
     shadowOffset: { width: 0, height: 2 },
   },
-  layerRow: { minHeight: 48, paddingVertical: 0, paddingHorizontal: 8 },
+  layerRow: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8, paddingHorizontal: 12 },
   legend: { gap: 8, paddingHorizontal: 12, paddingBottom: 8 },
   dot: { width: 18, height: 18, borderRadius: 9, borderWidth: 2 },
   line: { width: 22, height: 5, borderRadius: 3 },

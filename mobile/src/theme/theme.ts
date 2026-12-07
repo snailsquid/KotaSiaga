@@ -1,9 +1,4 @@
-import { MD3LightTheme, type MD3Theme } from 'react-native-paper';
-
-// Material Theme Builder scheme from seed #0061A4 (light). Values match docs/design/prototype.dc.html.
-// Paper's MD3 color type predates the surfaceContainer roles, so those are added as extra keys.
 const colors = {
-  ...MD3LightTheme.colors,
   primary: '#0061A4',
   onPrimary: '#FFFFFF',
   primaryContainer: '#D1E4FF',
@@ -44,29 +39,27 @@ const colors = {
     level4: '#E4E6EC',
     level5: '#E1E2E8',
   },
-  // MD3 surface container roles (not in Paper's type)
   surfaceContainerLowest: '#FFFFFF',
   surfaceContainerLow: '#F2F3FA',
   surfaceContainer: '#ECEEF4',
   surfaceContainerHigh: '#E6E8EE',
   surfaceContainerHighest: '#E1E2E8',
-};
+} as const;
 
-// The only additions to MD3: risk as custom colors. Always shown together with the word.
 export const riskColors = {
   safe: { container: '#C4EED0', onContainer: '#00210E', line: '#1E8E3E', zone: 'rgba(30,142,62,0.25)' },
   caution: { container: '#FFDDB3', onContainer: '#2A1800', line: '#F29900', zone: 'rgba(242,153,0,0.30)' },
   danger: { container: colors.errorContainer, onContainer: colors.onErrorContainer, line: colors.error, zone: 'rgba(186,26,26,0.28)' },
 } as const;
 
-export type AppTheme = MD3Theme & { colors: typeof colors };
+export type AppTheme = {
+  colors: typeof colors;
+};
 
 export const theme: AppTheme = {
-  ...MD3LightTheme,
   colors,
 };
 
-/** MD3 elevation level 3 shadow, used by FABs and the search bar on the map. */
 export const elevation3 = {
   shadowColor: '#000',
   shadowOpacity: 0.2,
