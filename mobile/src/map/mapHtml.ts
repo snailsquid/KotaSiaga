@@ -2,7 +2,11 @@ import { LEAFLET_CSS, LEAFLET_JS } from './leafletAsset';
 import { inlineScript, inlineStyle } from './bridge';
 
 export const TILE_BASE_URL = 'https://kotasiaga-int.arkk.dev';
-export const ORIGIN_WHITELIST = [TILE_BASE_URL, 'about:blank'];
+// Route all navigation requests through onShouldStartLoadWithRequest so
+// isInitialDocumentUrl and isAllowedAttributionUrl are enforced at runtime
+// (react-native-webview opens non-whitelisted URLs via Linking.openURL before
+// invoking onShouldStartLoadWithRequest).
+export const ORIGIN_WHITELIST = ['*'];
 
 export function isInitialDocumentUrl(url: string): boolean {
   return url === TILE_BASE_URL || url === `${TILE_BASE_URL}/` || url === 'about:blank';
@@ -13,7 +17,7 @@ export function isAllowedAttributionUrl(url: string): boolean {
     const u = new URL(url);
     if (u.protocol !== 'https:') return false;
     const h = u.hostname.toLowerCase();
-    return h === 'openstreetmap.org' || h.endsWith('.openstreetmap.org') || h === 'carto.com' || h.endsWith('.carto.com');
+    return h === 'openstreetmap.org' || h.endsWith('.openstreetmap.org');
   } catch {
     return false;
   }
@@ -46,39 +50,22 @@ const SCRIPT = String.raw`
     .setView([INIT.lat, INIT.lon], INIT.zoom);
   L.control.attribution({ position: 'bottomleft', prefix: false }).addTo(map);
   var ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
-  var carto = L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', { subdomains: 'abcd', maxZoom: 19, attribution: ATTR + ' &copy; <a href="https://carto.com/attributions">CARTO</a>' });
-  var osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: ATTR });
-  var activeTile = carto, osmOk = false, consecErr = 0, lastSwitch = 0;
-  function useTile(next) {
-    if (activeTile === next) return;
-    map.removeLayer(activeTile);
-    activeTile = next;
-    consecErr = 0;
-    lastSwitch = Date.now();
-    activeTile.addTo(map);
-  }
-  function onTileLoad(layer) {
-    if (layer !== activeTile) return;
-    consecErr = 0;
-    if (layer === osm) osmOk = true;
-  }
-  function onTileError(layer) {
-    if (layer !== activeTile) return;
-    consecErr++;
-    if (consecErr >= 4 && Date.now() - lastSwitch >= 10000) {
-      useTile(activeTile === carto ? osm : carto);
-    }
-  }
-  carto.on('tileload', function () { onTileLoad(carto); });
-  carto.on('tileerror', function () { onTileError(carto); });
-  osm.on('tileload', function () { onTileLoad(osm); });
-  osm.on('tileerror', function () { onTileError(osm); });
-  window.addEventListener('online', function () {
-    consecErr = 0;
-    if (activeTile === osm && !osmOk) useTile(carto);
-    else activeTile.redraw();
+  var osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: ATTR }).addTo(map);
+  var retryTimer = null, retryCount = 0;
+  osm.on('tileerror', function () {
+    if (retryTimer || retryCount >= 3) return;
+    var delay = 3000 * Math.pow(2, retryCount);
+    retryCount++;
+    retryTimer = setTimeout(function () { retryTimer = null; osm.redraw(); }, delay);
   });
-  carto.addTo(map);
+  osm.on('tileload', function () {
+    if (!retryTimer) retryCount = 0;
+  });
+  window.addEventListener('online', function () {
+    if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+    retryCount = 0;
+    osm.redraw();
+  });
 
   var shapes = L.layerGroup().addTo(map);
   var marks = L.layerGroup().addTo(map);

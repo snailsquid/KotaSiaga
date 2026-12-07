@@ -348,10 +348,8 @@ describe('KsMap', () => {
     expect(onShouldStartLoadWithRequest({ url: 'https://www.openstreetmap.org/copyright' })).toBe(false);
     expect(Linking.openURL).toHaveBeenCalledWith('https://www.openstreetmap.org/copyright');
 
-    expect(onShouldStartLoadWithRequest({ url: 'https://carto.com/attributions' })).toBe(false);
-    expect(Linking.openURL).toHaveBeenCalledWith('https://carto.com/attributions');
-
     (Linking.openURL as jest.Mock).mockClear();
+    expect(onShouldStartLoadWithRequest({ url: 'https://carto.com/attributions' })).toBe(false);
     expect(onShouldStartLoadWithRequest({ url: 'https://evil.example/phish' })).toBe(false);
     expect(onShouldStartLoadWithRequest({ url: 'http://www.openstreetmap.org/copyright' })).toBe(false);
     expect(onShouldStartLoadWithRequest({ url: 'javascript:alert(1)' })).toBe(false);
