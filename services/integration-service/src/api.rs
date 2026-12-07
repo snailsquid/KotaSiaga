@@ -973,12 +973,17 @@ async fn mock_partner(
         "mock partner input updated"
     );
     let now = Utc::now();
-    for &t in targets {
-        match t {
-            "tourism" => app.refresh_tourism(now).await,
-            "health" => app.refresh_health(now).await,
-            _ => app.refresh_risk().await,
+    match partner {
+        "all" => {
+            tokio::join!(
+                app.refresh_tourism(now),
+                app.refresh_health(now),
+                app.refresh_risk()
+            );
         }
+        "tourism" => app.refresh_tourism(now).await,
+        "health" => app.refresh_health(now).await,
+        _ => app.refresh_risk().await,
     }
     Ok(Json(mock_state(&app)).into_response())
 }

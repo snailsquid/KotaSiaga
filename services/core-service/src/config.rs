@@ -14,7 +14,6 @@ pub struct Config {
     pub admin_api_key: Option<String>,
     /// Shared with identity-service to verify user JWTs. `None` = every Bearer token is rejected.
     pub jwt_secret: Option<Vec<u8>>,
-    /// Optional CORS `Access-Control-Allow-Origin` for the off-STB Mock Panel (e.g. `http://localhost:8090` or `*`).
     pub mock_panel_cors_origin: Option<String>,
     pub upstreams: UpstreamConfig,
 }

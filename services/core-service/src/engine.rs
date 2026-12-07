@@ -215,7 +215,6 @@ impl World {
             .or_else(|| self.archive.iter().find(|r| r.id == id))
     }
 
-    /// Expires a mock-origin live report via the normal domain event (never touches user reports).
     pub fn expire_mock_report(&mut self, id: &str, now: DateTime<Utc>) -> bool {
         let Some(i) = self
             .reports
@@ -237,7 +236,6 @@ impl World {
         true
     }
 
-    /// Expires all live mock-origin reports of the given category.
     pub fn expire_mock_reports_by_category(
         &mut self,
         category: Category,
@@ -575,6 +573,14 @@ impl World {
     /// Applies time-driven rules after any change: expiry, then risk.
     pub fn settle(&mut self, now: DateTime<Utc>) {
         self.expire_due(now);
+        if self
+            .weather
+            .storm
+            .as_ref()
+            .is_some_and(|s| s.ends_at <= now)
+        {
+            self.weather.storm = None;
+        }
         self.recompute_risk(now);
     }
 
@@ -737,17 +743,8 @@ impl Engine {
         inner.mock.as_ref().map(|g| g.tick_interval_ms())
     }
 
-    /// One scheduler tick: the mock generator acts (if enabled and not paused), then rules settle.
+    /// One scheduler tick: the mock generator acts (if enabled), then rules settle.
     pub fn tick(&self, now: DateTime<Utc>) {
-        if self.mock_enabled {
-            let paused = {
-                let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-                inner.mock.as_ref().is_some_and(|g| g.is_paused())
-            };
-            if paused {
-                return;
-            }
-        }
         self.write(now, |i| {
             if let Some(g) = i.mock.as_mut() {
                 g.tick(&mut i.world, now);

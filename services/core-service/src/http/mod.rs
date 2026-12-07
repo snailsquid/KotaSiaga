@@ -1120,7 +1120,6 @@ mod tests {
         let tick0 = b["data"]["tick_count"].as_u64().unwrap();
         let seq0 = b["meta"]["seq"].as_u64().unwrap();
 
-        // Background ticks while paused must emit zero random ticks or faults.
         let t0 = Utc::now();
         for i in 1..=20 {
             st.engine.tick(t0 + Duration::seconds(5 * i));
@@ -1130,30 +1129,112 @@ mod tests {
         assert_eq!(after_ticks["meta"]["seq"].as_u64().unwrap(), seq0);
         assert_eq!(after_ticks["data"]["upstreams_down"], json!([]));
 
-        // POST /_mock/step advances deterministically even while paused.
+        let empty_step = Request::post("/api/_mock/step")
+            .header("x-api-key", ADMIN)
+            .body(Body::empty())
+            .unwrap();
+        let (s, stepped1) = send(&st, empty_step).await;
+        assert_eq!(s, StatusCode::OK, "{stepped1}");
+        assert_eq!(stepped1["data"]["tick_count"].as_u64().unwrap(), tick0 + 1);
+
         let (s, stepped) = admin_post(&st, "/api/_mock/step", json!({"steps": 3})).await;
         assert_eq!(s, StatusCode::OK, "{stepped}");
-        assert_eq!(stepped["data"]["tick_count"].as_u64().unwrap(), tick0 + 3);
+        assert_eq!(stepped["data"]["tick_count"].as_u64().unwrap(), tick0 + 4);
         assert_eq!(stepped["data"]["paused"], true);
 
-        // Out-of-bounds step count is rejected.
         let (s, _) = admin_post(&st, "/api/_mock/step", json!({"steps": 0})).await;
         assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
         let (s, _) = admin_post(&st, "/api/_mock/step", json!({"steps": 51})).await;
         assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+
+        let bad_json_req = Request::post("/api/_mock/step")
+            .header("x-api-key", ADMIN)
+            .header("content-type", "application/json")
+            .body(Body::from("{not-json"))
+            .unwrap();
+        let (s, bad_json_body) = send(&st, bad_json_req).await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(bad_json_body["error"]["code"], "validation_error");
+        assert!(bad_json_body["error"]["request_id"].is_string());
+    }
+
+    #[tokio::test]
+    async fn mock_pause_still_settles_expired_reports_storms_and_faults() {
+        let st = state(true).await;
+        assert_eq!(scenario(&st, "reset").await, StatusCode::ACCEPTED);
+        assert_eq!(
+            admin_post(&st, "/api/_mock/control", json!({"paused": true}))
+                .await
+                .0,
+            StatusCode::OK
+        );
+        let (s, rpt) = admin_post(
+            &st,
+            "/api/_mock/inputs/report",
+            json!({"category": "accident", "lat": -6.90, "lon": 107.61, "severity": 3}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED);
+        let rpt_id = rpt["data"]["report_id"].as_str().unwrap().to_string();
+        assert_eq!(
+            admin_post(
+                &st,
+                &format!("/api/_mock/inputs/report/{rpt_id}/vote"),
+                json!({"vote": "confirm", "count": 10}),
+            )
+            .await
+            .0,
+            StatusCode::OK
+        );
+        assert_eq!(
+            admin_post(
+                &st,
+                "/api/_mock/inputs/weather",
+                json!({
+                    "rain_mm_h": 0.0,
+                    "storm": {"lat": -6.90, "lon": 107.61, "radius_m": 2000.0, "peak_mm_h": 40.0, "duration_s": 60}
+                }),
+            )
+            .await
+            .0,
+            StatusCode::OK
+        );
+        assert_eq!(
+            admin_post(
+                &st,
+                "/api/_mock/inputs/upstream",
+                json!({"upstream": "tourism", "down": true, "duration_s": 10}),
+            )
+            .await
+            .0,
+            StatusCode::OK
+        );
+        let (_, before) = get_with(&st, "/api/_mock/state", Some(ADMIN)).await;
+        let tick0 = before["data"]["tick_count"].as_u64().unwrap();
+        assert_eq!(before["data"]["live_reports"], 1);
+        assert!(before["data"]["weather"]["storm"].is_object());
+        assert_eq!(before["data"]["upstreams_down"], json!(["tourism"]));
+
+        st.engine.tick(Utc::now() + Duration::minutes(40));
+
+        let (_, after) = get_with(&st, "/api/_mock/state", Some(ADMIN)).await;
+        assert_eq!(after["data"]["tick_count"].as_u64().unwrap(), tick0);
+        assert_eq!(after["data"]["live_reports"], 0);
+        assert!(after["data"]["weather"]["storm"].is_null());
+        assert_eq!(after["data"]["upstreams_down"], json!([]));
+        let (_, risk) = get(&st, "/api/risk?lat=-6.90&lon=107.61").await;
+        assert_eq!(risk["data"]["risk_level"], "safe");
     }
 
     #[tokio::test]
     async fn mock_weather_input_validates_bounds_and_drives_real_risk() {
         let st = state(true).await;
-        // Out of bounds rejected.
         for bad in [-1.0, 60.1, 100.0] {
             let (s, _) =
                 admin_post(&st, "/api/_mock/inputs/weather", json!({"rain_mm_h": bad})).await;
             assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "rain={bad}");
         }
 
-        // Calm rain -> safe risk.
         let (s, b) = admin_post(
             &st,
             "/api/_mock/inputs/weather",
@@ -1165,7 +1246,6 @@ mod tests {
         let (_, risk_calm) = get(&st, "/api/risk?lat=-6.9&lon=107.6").await;
         assert_eq!(risk_calm["data"]["risk_level"], "safe");
 
-        // Heavy rain (50 mm/h -> 0.40 score >= 0.35 -> caution via real RiskGrid).
         let (s, b) = admin_post(
             &st,
             "/api/_mock/inputs/weather",
@@ -1182,7 +1262,6 @@ mod tests {
     #[tokio::test]
     async fn mock_report_and_votes_run_real_verification_and_risk() {
         let st = state(true).await;
-        // Start from calm baseline and pause.
         assert_eq!(scenario(&st, "reset").await, StatusCode::ACCEPTED);
         assert_eq!(
             admin_post(&st, "/api/_mock/control", json!({"paused": true}))
@@ -1195,7 +1274,6 @@ mod tests {
         let (_, r0) = get(&st, &format!("/api/risk?lat={}&lon={}", p.0, p.1)).await;
         assert_eq!(r0["data"]["risk_level"], "safe");
 
-        // Inject raw report in waiting state.
         let (s, b) = admin_post(
             &st,
             "/api/_mock/inputs/report",
@@ -1213,11 +1291,9 @@ mod tests {
                 .any(|r| r["id"] == rpt_id && r["status"] == "waiting")
         );
 
-        // Waiting report must NEVER raise risk.
         let (_, r_wait) = get(&st, &format!("/api/risk?lat={}&lon={}", p.0, p.1)).await;
         assert_eq!(r_wait["data"]["risk_level"], "safe");
 
-        // Reject invalid vote term ("upvote").
         let (s, _) = admin_post(
             &st,
             &format!("/api/_mock/inputs/report/{rpt_id}/vote"),
@@ -1226,7 +1302,6 @@ mod tests {
         .await;
         assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
 
-        // Apply 1 confirm vote -> still waiting.
         let (s, v1) = admin_post(
             &st,
             &format!("/api/_mock/inputs/report/{rpt_id}/vote"),
@@ -1238,7 +1313,6 @@ mod tests {
         assert_eq!(v1["data"]["confirm_count"], 1);
         assert_eq!(v1["data"]["status"], "waiting");
 
-        // Apply enough confirm votes to cross 3.0 threshold -> verified -> real risk rises to caution!
         let (s, v2) = admin_post(
             &st,
             &format!("/api/_mock/inputs/report/{rpt_id}/vote"),
@@ -1251,7 +1325,6 @@ mod tests {
         let (_, r_ver) = get(&st, &format!("/api/risk?lat={}&lon={}", p.0, p.1)).await;
         assert_eq!(r_ver["data"]["risk_level"], "caution");
 
-        // Voting again on verified report returns 409 conflict.
         let (s, _) = admin_post(
             &st,
             &format!("/api/_mock/inputs/report/{rpt_id}/vote"),
@@ -1260,7 +1333,6 @@ mod tests {
         .await;
         assert_eq!(s, StatusCode::CONFLICT);
 
-        // Inject a second report and dispute it until expired.
         let (s, b2) = admin_post(
             &st,
             "/api/_mock/inputs/report",
@@ -1284,7 +1356,6 @@ mod tests {
         let st = state(true).await;
         assert_eq!(scenario(&st, "reset").await, StatusCode::ACCEPTED);
 
-        // Inject disaster signal & clear it.
         let (s, b) = admin_post(
             &st,
             "/api/_mock/inputs/disaster",
@@ -1305,7 +1376,6 @@ mod tests {
         assert_eq!(cleared["data"]["cleared"], 1);
         assert_eq!(cleared["data"]["state"]["active_disasters"], 0);
 
-        // Toggle upstream fault deterministically.
         let (s, up_down) = admin_post(
             &st,
             "/api/_mock/inputs/upstream",
@@ -1326,7 +1396,6 @@ mod tests {
         assert_eq!(up_ok["data"]["upstreams_down"], json!([]));
         assert_eq!(stale(&st).await, false);
 
-        // Admin auth rejects missing, invalid, and non-admin group keys.
         for path in [
             "/api/_mock/control",
             "/api/_mock/step",
@@ -1361,7 +1430,6 @@ mod tests {
     async fn demo_beats_0_to_5_end_to_end() {
         let st = state(true).await;
 
-        // Beat 0: Calm baseline + paused.
         assert_eq!(scenario(&st, "reset").await, StatusCode::ACCEPTED);
         let (s, ctrl) = admin_post(
             &st,
@@ -1374,7 +1442,6 @@ mod tests {
         let (_, risk0) = get(&st, "/api/risk?lat=-6.9025&lon=107.6188").await;
         assert_eq!(risk0["data"]["risk_level"], "safe");
 
-        // Beat 1: Heavy rain + storm at Gedung Sate -> real risk elevates.
         let (s, _) = admin_post(
             &st,
             "/api/_mock/inputs/weather",
@@ -1388,7 +1455,6 @@ mod tests {
         let (_, risk1) = get(&st, "/api/risk?lat=-6.9025&lon=107.6188").await;
         assert_eq!(risk1["data"]["risk_level"], "caution");
 
-        // Clear rain before Beat 2 so we observe report verification raising risk cleanly.
         assert_eq!(
             admin_post(
                 &st,
@@ -1400,7 +1466,6 @@ mod tests {
             StatusCode::OK
         );
 
-        // Beat 2: Citizen report in waiting state -> confirm votes -> verified -> risk rises.
         let (s, rpt) = admin_post(
             &st,
             "/api/_mock/inputs/report",
@@ -1424,7 +1489,6 @@ mod tests {
         let (_, risk_ver) = get(&st, "/api/risk?lat=-6.8942&lon=107.5880").await;
         assert_eq!(risk_ver["data"]["risk_level"], "caution");
 
-        // Beat 3: Road closure + flood disaster on straight route midpoint -> safe route reroutes.
         let (s, _) = admin_post(
             &st,
             "/api/_mock/inputs/disaster",
@@ -1453,7 +1517,6 @@ mod tests {
             "real routing must avoid the injected hazard on the direct route"
         );
 
-        // Beat 4: Upstream outage -> stale=true -> recover -> stale=false.
         let (s, _) = admin_post(
             &st,
             "/api/_mock/inputs/upstream",
@@ -1471,7 +1534,6 @@ mod tests {
         assert_eq!(s, StatusCode::OK);
         assert_eq!(stale(&st).await, false);
 
-        // Beat 5: Reset back to calm baseline.
         assert_eq!(scenario(&st, "reset").await, StatusCode::ACCEPTED);
         let (_, final_st) = get_with(&st, "/api/_mock/state", Some(ADMIN)).await;
         assert_eq!(final_st["data"]["live_reports"], 0);

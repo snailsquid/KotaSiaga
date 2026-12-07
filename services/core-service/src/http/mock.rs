@@ -140,12 +140,19 @@ pub struct StepRequest {
 
 pub async fn step(
     State(st): State<AppState>,
-    body: Option<Json<StepRequest>>,
+    body: axum::body::Bytes,
 ) -> Result<Json<Envelope<MockState>>, ApiError> {
     if !st.engine.mock_enabled() {
         return Err(not_found());
     }
-    let steps = body.and_then(|Json(r)| r.steps).unwrap_or(1);
+    let req: StepRequest = if body.iter().all(u8::is_ascii_whitespace) {
+        StepRequest::default()
+    } else {
+        serde_json::from_slice(&body).map_err(|e| {
+            ApiError::new(ErrorCode::ValidationError, format!("Body tidak valid: {e}"))
+        })?
+    };
+    let steps = req.steps.unwrap_or(1);
     if !(1..=50).contains(&steps) {
         return Err(ApiError::new(
             ErrorCode::ValidationError,

@@ -678,7 +678,6 @@ async fn rate_limited_per_client() {
 async fn mock_partner_inputs_toggle_faults_latency_and_status() {
     let e = env(&[("MOCK_MODE", "true")], true).await;
 
-    // Expanded /_mock/state exposes per-partner fault/latency state.
     let (s, st) = call(
         &e.app,
         "GET",
@@ -693,7 +692,6 @@ async fn mock_partner_inputs_toggle_faults_latency_and_status() {
     assert_eq!(st["data"]["partners"]["health"]["down"], false);
     assert_eq!(st["data"]["partners"]["kotasiaga"]["down"], false);
 
-    // Toggle health down + latency via POST /_mock/inputs/partner.
     let (s, st) = call(
         &e.app,
         "POST",
@@ -708,12 +706,10 @@ async fn mock_partner_inputs_toggle_faults_latency_and_status() {
     assert_eq!(st["data"]["partners"]["health"]["latency_ms"], 25);
     assert_eq!(st["data"]["upstreams_down"], json!(["health"]));
 
-    // Destination points still serve cached copy with meta.stale = true.
     let (s, dest) = call(&e.app, "GET", "/api/destination-points", &[K], None).await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(dest["meta"]["stale"], true);
 
-    // Simulate HTTP 503 on tourism without hard-down.
     let (s, st) = call(
         &e.app,
         "POST",
@@ -727,7 +723,6 @@ async fn mock_partner_inputs_toggle_faults_latency_and_status() {
     assert_eq!(st["data"]["partners"]["tourism"]["stale"], true);
     assert_eq!(st["data"]["partners"]["tourism"]["last_error"], "http_503");
 
-    // Recover all partners via partner="all".
     let (s, st) = call(
         &e.app,
         "POST",
@@ -746,7 +741,6 @@ async fn mock_partner_inputs_toggle_faults_latency_and_status() {
     );
     assert_eq!(st["data"]["partners"]["tourism"]["stale"], false);
 
-    // Validation and auth checks.
     assert_eq!(
         call(
             &e.app,
@@ -799,7 +793,6 @@ async fn cors_headers_follow_mock_panel_cors_origin() {
     )
     .await;
 
-    // Matching origin preflight succeeds with 204 and allow headers.
     let preflight = Request::builder()
         .method("OPTIONS")
         .uri("/api/_mock/state")
@@ -828,7 +821,6 @@ async fn cors_headers_follow_mock_panel_cors_origin() {
         Some("Origin")
     );
 
-    // Non-matching origin does not get Access-Control-Allow-Origin.
     let bad_origin = Request::builder()
         .method("GET")
         .uri("/api/health")

@@ -303,7 +303,6 @@ impl Generator {
         self.run_step(w, now);
     }
 
-    /// Deterministic single-step advance; works even when `paused` is true.
     pub fn step(&mut self, w: &mut World, now: DateTime<Utc>) {
         self.run_step(w, now);
     }

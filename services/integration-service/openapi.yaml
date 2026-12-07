@@ -577,17 +577,6 @@ components:
                       health: { $ref: '#/components/schemas/PartnerMockState' }
                       kotasiaga: { $ref: '#/components/schemas/PartnerMockState' }
               meta: { $ref: '#/components/schemas/Meta' }
-    PartnerMockState:
-      type: object
-      required: [mode, down, stale, latency_ms]
-      properties:
-        mode: { type: string, enum: [live, mock] }
-        down: { type: boolean }
-        stale: { type: boolean }
-        latency_ms: { type: integer, minimum: 0 }
-        status_code: { type: integer, nullable: true }
-        last_error: { type: string, nullable: true }
-
     Error:
       description: Error envelope
       content:

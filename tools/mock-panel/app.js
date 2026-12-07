@@ -31,6 +31,8 @@
   const $ = (id) => document.getElementById(id);
 
   let pollTimer = null;
+  let pollInFlight = false;
+  let pollGeneration = 0;
   let coreState = null;
   let intState = null;
 
@@ -264,27 +266,50 @@
   }
 
   async function pollOnce() {
+    if (pollInFlight) return;
+    pollInFlight = true;
+    const gen = ++pollGeneration;
     let anyOk = false;
     const hasCore = Boolean($("core-url").value.trim() && $("core-key").value.trim());
     const hasInt = Boolean($("int-url").value.trim() && $("int-key").value.trim());
 
-    if (hasCore) {
-      try {
-        const res = await apiCall("core", "GET", "/_mock/state");
-        renderCoreState(res);
-        anyOk = true;
-      } catch (_) {}
-    }
-    if (hasInt) {
-      try {
-        const res = await apiCall("integration", "GET", "/_mock/state");
-        renderIntState(res);
-        anyOk = true;
-      } catch (_) {}
-    }
-    $("conn-dot").className = `dot ${anyOk ? "ok" : "err"}`;
-    if (anyOk) {
-      $("last-poll").textContent = `Updated ${new Date().toLocaleTimeString("en-GB", { hour12: false })}`;
+    try {
+      const tasks = [];
+      if (hasCore) {
+        tasks.push(
+          apiCall("core", "GET", "/_mock/state")
+            .then((res) => {
+              if (gen !== pollGeneration) return;
+              if (!coreState?.meta || (res?.meta?.seq ?? 0) >= (coreState.meta.seq ?? 0)) {
+                renderCoreState(res);
+              }
+              anyOk = true;
+            })
+            .catch(() => {})
+        );
+      }
+      if (hasInt) {
+        tasks.push(
+          apiCall("integration", "GET", "/_mock/state")
+            .then((res) => {
+              if (gen !== pollGeneration) return;
+              if (!intState?.meta || (res?.meta?.seq ?? 0) >= (intState.meta.seq ?? 0)) {
+                renderIntState(res);
+              }
+              anyOk = true;
+            })
+            .catch(() => {})
+        );
+      }
+      await Promise.all(tasks);
+      if (gen === pollGeneration) {
+        $("conn-dot").className = `dot ${anyOk ? "ok" : "err"}`;
+        if (anyOk) {
+          $("last-poll").textContent = `Updated ${new Date().toLocaleTimeString("en-GB", { hour12: false })}`;
+        }
+      }
+    } finally {
+      pollInFlight = false;
     }
   }
 
@@ -298,6 +323,7 @@
   }
 
   function stopPolling() {
+    pollGeneration += 1;
     if (pollTimer) {
       clearInterval(pollTimer);
       pollTimer = null;
