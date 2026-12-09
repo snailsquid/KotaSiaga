@@ -200,3 +200,79 @@ jobs:
           done
           echo "::error::$HEALTH_URL did not return {\"status\":\"ok\"} within 5 minutes"
           exit 1
+
+  deploy-sawa:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+    needs: image
+    runs-on: volta
+    timeout-minutes: 15
+    steps:
+      - name: Deploy to sawa via SSH
+        id: deploy
+        timeout-minutes: 10
+        env:
+          SAWA_SSH_HOST: ${{ secrets.SAWA_SSH_HOST }}
+          SAWA_SSH_USER: ${{ secrets.SAWA_SSH_USER }}
+          SAWA_SSH_KEY: ${{ secrets.SAWA_SSH_KEY }}
+          SAWA_SSH_KNOWN_HOSTS: ${{ secrets.SAWA_SSH_KNOWN_HOSTS }}
+        run: |
+          missing=""
+          [ -z "$SAWA_SSH_HOST" ] && missing="${missing:+$missing, }SAWA_SSH_HOST"
+          [ -z "$SAWA_SSH_USER" ] && missing="${missing:+$missing, }SAWA_SSH_USER"
+          [ -z "$SAWA_SSH_KEY" ] && missing="${missing:+$missing, }SAWA_SSH_KEY"
+          [ -z "$SAWA_SSH_KNOWN_HOSTS" ] && missing="${missing:+$missing, }SAWA_SSH_KNOWN_HOSTS"
+          if [ -n "$missing" ]; then
+            msg="Sawa SSH secrets not set (${missing}); deploy-sawa SKIPPED, nothing was deployed"
+            echo "::warning::$msg"
+            echo "### :warning: $msg" >> "$GITHUB_STEP_SUMMARY"
+            echo "deployed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          command -v ssh >/dev/null || (apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends openssh-client)
+
+          TMP_DIR=$(mktemp -d)
+          trap 'rm -rf "$TMP_DIR"' EXIT INT TERM
+          KEY_FILE="$TMP_DIR/id_sawa"
+          KNOWN_HOSTS_FILE="$TMP_DIR/known_hosts"
+          (
+            umask 077
+            printf '%s\n' "$SAWA_SSH_KEY" > "$KEY_FILE"
+          )
+          chmod 600 "$KEY_FILE"
+          printf '%s\n' "$SAWA_SSH_KNOWN_HOSTS" > "$KNOWN_HOSTS_FILE"
+
+          ssh -n -T -F /dev/null \
+            -i "$KEY_FILE" \
+            -o IdentitiesOnly=yes \
+            -o BatchMode=yes \
+            -o ConnectTimeout=15 \
+            -o ServerAliveInterval=15 \
+            -o ServerAliveCountMax=3 \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$KNOWN_HOSTS_FILE" \
+            -- "${SAWA_SSH_USER}@${SAWA_SSH_HOST}"
+
+          echo "deployed=true" >> "$GITHUB_OUTPUT"
+          echo "Sawa deploy completed for ${GITHUB_SHA}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Health check
+        if: steps.deploy.outputs.deployed == 'true'
+        timeout-minutes: 6
+        env:
+          HEALTH_URL: ${{ vars.SAWA_HEALTH_URL || secrets.SAWA_HEALTH_URL || 'https://2bintang1hati.stei.site/api/health' }}
+        run: |
+          deadline=$(( $(date +%s) + 300 ))
+          while [ "$(date +%s)" -lt "$deadline" ]; do
+            rc=0
+            body=$(curl --fail-with-body -sS --connect-timeout 10 --max-time 10 "$HEALTH_URL") || rc=$?
+            if [ "$rc" -eq 0 ] && printf '%s' "$body" | grep -q '"status"[[:space:]]*:[[:space:]]*"ok"'; then
+              echo "Health check OK: $HEALTH_URL"
+              echo "Health check OK: $HEALTH_URL" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "Not healthy yet (curl exit $rc): $(printf '%s' "${body:-no response}" | tr -s '[:space:]' ' ' | head -c 160)"
+            sleep 10
+          done
+          echo "::error::$HEALTH_URL did not return {\"status\":\"ok\"} within 5 minutes"
+          exit 1
