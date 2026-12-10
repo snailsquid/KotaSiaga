@@ -1,18 +1,36 @@
 //! Demo controls, mounted only when MOCK_MODE=true (otherwise these paths are 404).
 
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use serde::Deserialize;
+use chrono::{Duration, Utc};
+use serde::{Deserialize, Serialize};
 
 use super::envelope::{Envelope, Meta};
 use super::error::{ApiError, ErrorCode};
 use crate::AppState;
-use crate::mock::{MockState, SCENARIOS};
+use crate::mock::{DisasterInputKind, MockState, SCENARIOS};
+use crate::reports::{Category, Report, ReportStatus};
 use crate::risk::grid::CellId;
+use crate::risk::inputs::Storm;
+use crate::verification::{Vote, VoteError};
 
 fn not_found() -> ApiError {
     ApiError::new(ErrorCode::NotFound, "Endpoint tidak ditemukan")
+}
+
+fn bad_json(e: axum::extract::rejection::JsonRejection) -> ApiError {
+    ApiError::new(ErrorCode::ValidationError, format!("Body tidak valid: {e}"))
+}
+
+fn meta_from(s: &crate::engine::Snapshot) -> Meta {
+    Meta {
+        seq: s.seq,
+        updated_at: s.updated_at,
+        source: s.source,
+        stale: s.stale,
+        reset: None,
+    }
 }
 
 /// Reads the published snapshot only: never takes the writer lock and never changes state.
@@ -21,13 +39,7 @@ fn envelope(st: &AppState) -> Result<Json<Envelope<MockState>>, ApiError> {
     let data = s.mock.clone().ok_or_else(not_found)?;
     Ok(Json(Envelope {
         data,
-        meta: Meta {
-            seq: s.seq,
-            updated_at: s.updated_at,
-            source: s.source,
-            stale: s.stale,
-            reset: None,
-        },
+        meta: meta_from(&s),
     }))
 }
 
@@ -50,8 +62,7 @@ pub async fn scenario(
     if !st.engine.mock_enabled() {
         return Err(not_found());
     }
-    let Json(req) = body
-        .map_err(|e| ApiError::new(ErrorCode::ValidationError, format!("Body tidak valid: {e}")))?;
+    let Json(req) = body.map_err(bad_json)?;
     if !SCENARIOS.contains(&req.name.as_str()) {
         return Err(ApiError::new(
             ErrorCode::ValidationError,
@@ -73,7 +84,7 @@ pub async fn scenario(
             ));
         }
     };
-    let now = chrono::Utc::now();
+    let now = Utc::now();
     st.engine
         .update_mock(now, |g, w| {
             g.scenario_on(w, &req.name, at, req.upstream.as_deref(), now)
@@ -82,4 +93,436 @@ pub async fn scenario(
         .map_err(|m| ApiError::new(ErrorCode::ValidationError, m))?;
     tracing::info!(scenario = req.name, "mock scenario triggered");
     Ok((StatusCode::ACCEPTED, envelope(&st)?))
+}
+
+#[derive(Deserialize)]
+pub struct ControlRequest {
+    paused: Option<bool>,
+    auto_faults: Option<bool>,
+    auto_rain: Option<bool>,
+    tick_interval_ms: Option<u64>,
+}
+
+pub async fn control(
+    State(st): State<AppState>,
+    body: Result<Json<ControlRequest>, axum::extract::rejection::JsonRejection>,
+) -> Result<Json<Envelope<MockState>>, ApiError> {
+    if !st.engine.mock_enabled() {
+        return Err(not_found());
+    }
+    let Json(req) = body.map_err(bad_json)?;
+    let now = Utc::now();
+    st.engine
+        .update_mock(now, |g, _| {
+            g.set_control(
+                req.paused,
+                req.auto_faults,
+                req.auto_rain,
+                req.tick_interval_ms,
+            )
+        })
+        .ok_or_else(not_found)?
+        .map_err(|m| ApiError::new(ErrorCode::ValidationError, m))?;
+    tracing::info!(
+        paused = ?req.paused,
+        auto_faults = ?req.auto_faults,
+        auto_rain = ?req.auto_rain,
+        tick_interval_ms = ?req.tick_interval_ms,
+        "mock control updated"
+    );
+    envelope(&st)
+}
+
+#[derive(Default, Deserialize)]
+pub struct StepRequest {
+    steps: Option<u32>,
+}
+
+pub async fn step(
+    State(st): State<AppState>,
+    body: axum::body::Bytes,
+) -> Result<Json<Envelope<MockState>>, ApiError> {
+    if !st.engine.mock_enabled() {
+        return Err(not_found());
+    }
+    let req: StepRequest = if body.iter().all(u8::is_ascii_whitespace) {
+        StepRequest::default()
+    } else {
+        serde_json::from_slice(&body).map_err(|e| {
+            ApiError::new(ErrorCode::ValidationError, format!("Body tidak valid: {e}"))
+        })?
+    };
+    let steps = req.steps.unwrap_or(1);
+    if !(1..=50).contains(&steps) {
+        return Err(ApiError::new(
+            ErrorCode::ValidationError,
+            "steps harus antara 1 dan 50",
+        ));
+    }
+    let engine = st.engine.clone();
+    let base_now = Utc::now();
+    let ok = tokio::task::spawn_blocking(move || {
+        for i in 0..steps {
+            let now = base_now + Duration::milliseconds(i as i64);
+            if engine.update_mock(now, |g, w| g.step(w, now)).is_none() {
+                return false;
+            }
+        }
+        true
+    })
+    .await
+    .map_err(|_| ApiError::new(ErrorCode::UpstreamUnavailable, "Simulator step gagal"))?;
+    if !ok {
+        return Err(not_found());
+    }
+    tracing::info!(steps, "mock simulator stepped");
+    envelope(&st)
+}
+
+#[derive(Deserialize)]
+pub struct StormInput {
+    lat: f64,
+    lon: f64,
+    radius_m: Option<f64>,
+    peak_mm_h: Option<f64>,
+    duration_s: Option<i64>,
+}
+
+#[derive(Deserialize)]
+pub struct WeatherInputRequest {
+    rain_mm_h: f64,
+    temperature_offset_c: Option<f64>,
+    #[serde(default)]
+    clear_storm: bool,
+    storm: Option<StormInput>,
+}
+
+pub async fn set_weather(
+    State(st): State<AppState>,
+    body: Result<Json<WeatherInputRequest>, axum::extract::rejection::JsonRejection>,
+) -> Result<Json<Envelope<MockState>>, ApiError> {
+    if !st.engine.mock_enabled() {
+        return Err(not_found());
+    }
+    let Json(req) = body.map_err(bad_json)?;
+    let now = Utc::now();
+    let storm = match req.storm {
+        Some(s) => {
+            CellId::of(s.lat, s.lon).ok_or_else(|| {
+                ApiError::new(
+                    ErrorCode::ValidationError,
+                    "Lokasi badai di luar wilayah layanan",
+                )
+            })?;
+            let duration_s = s.duration_s.unwrap_or(120);
+            if !(30..=3600).contains(&duration_s) {
+                return Err(ApiError::new(
+                    ErrorCode::ValidationError,
+                    "storm.duration_s harus antara 30 dan 3600",
+                ));
+            }
+            Some(Storm {
+                lat: s.lat,
+                lon: s.lon,
+                radius_m: s.radius_m.unwrap_or(2000.0),
+                peak_mm_h: s.peak_mm_h.unwrap_or(40.0),
+                ends_at: now + Duration::seconds(duration_s),
+            })
+        }
+        None => None,
+    };
+    st.engine
+        .update_mock(now, |g, w| {
+            g.set_weather_input(
+                w,
+                req.rain_mm_h,
+                req.temperature_offset_c,
+                req.clear_storm,
+                storm,
+                now,
+            )
+        })
+        .ok_or_else(not_found)?
+        .map_err(|m| ApiError::new(ErrorCode::ValidationError, m))?;
+    tracing::info!(rain_mm_h = req.rain_mm_h, "mock weather input applied");
+    envelope(&st)
+}
+
+#[derive(Deserialize)]
+pub struct ReportInputRequest {
+    category: String,
+    lat: f64,
+    lon: f64,
+    severity: Option<u8>,
+    description: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct ReportInputResponse {
+    report_id: String,
+    status: ReportStatus,
+    report: Report,
+    state: MockState,
+}
+
+pub async fn inject_report(
+    State(st): State<AppState>,
+    body: Result<Json<ReportInputRequest>, axum::extract::rejection::JsonRejection>,
+) -> Result<(StatusCode, Json<Envelope<ReportInputResponse>>), ApiError> {
+    if !st.engine.mock_enabled() {
+        return Err(not_found());
+    }
+    let Json(req) = body.map_err(bad_json)?;
+    let category = Category::parse(&req.category).ok_or_else(|| {
+        ApiError::new(
+            ErrorCode::ValidationError,
+            "category harus flood, accident, road_damage, road_closure, atau event_crowd",
+        )
+    })?;
+    let severity = req.severity.unwrap_or(2);
+    let now = Utc::now();
+    let report = st
+        .engine
+        .update_mock(now, |g, w| {
+            g.inject_report(
+                w,
+                category,
+                (req.lat, req.lon),
+                severity,
+                req.description,
+                now,
+            )
+        })
+        .ok_or_else(not_found)?
+        .map_err(|m| ApiError::new(ErrorCode::ValidationError, m))?;
+    let s = st.engine.snapshot();
+    let state = s.mock.clone().ok_or_else(not_found)?;
+    tracing::info!(report_id = %report.id, category = report.category.as_str(), "mock report injected");
+    Ok((
+        StatusCode::CREATED,
+        Json(Envelope {
+            data: ReportInputResponse {
+                report_id: report.id.clone(),
+                status: report.status,
+                report,
+                state,
+            },
+            meta: meta_from(&s),
+        }),
+    ))
+}
+
+#[derive(Deserialize)]
+pub struct VoteInputRequest {
+    vote: String,
+    count: Option<u32>,
+}
+
+#[derive(Serialize)]
+pub struct VoteInputResponse {
+    report_id: String,
+    votes_applied: u32,
+    status: ReportStatus,
+    confirm_count: u32,
+    dispute_count: u32,
+    state: MockState,
+}
+
+pub async fn inject_report_vote(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    body: Result<Json<VoteInputRequest>, axum::extract::rejection::JsonRejection>,
+) -> Result<Json<Envelope<VoteInputResponse>>, ApiError> {
+    if !st.engine.mock_enabled() {
+        return Err(not_found());
+    }
+    let Json(req) = body.map_err(bad_json)?;
+    let vote = Vote::parse(&req.vote).ok_or_else(|| {
+        ApiError::new(
+            ErrorCode::ValidationError,
+            "vote harus confirm atau dispute",
+        )
+    })?;
+    let count = req.count.unwrap_or(1);
+    if !(1..=20).contains(&count) {
+        return Err(ApiError::new(
+            ErrorCode::ValidationError,
+            "count harus antara 1 dan 20",
+        ));
+    }
+    let now = Utc::now();
+    let (report, votes_applied) = st
+        .engine
+        .update_mock(now, |g, w| g.inject_report_vote(w, &id, vote, count, now))
+        .ok_or_else(not_found)?
+        .map_err(|e| match e {
+            VoteError::NotFound => ApiError::new(ErrorCode::NotFound, "Laporan tidak ditemukan"),
+            VoteError::NotWaiting => ApiError::new(
+                ErrorCode::Conflict,
+                "Laporan sudah tidak dalam status waiting",
+            ),
+            VoteError::OwnReport => {
+                ApiError::new(ErrorCode::Forbidden, "Tidak bisa memilih sendiri")
+            }
+            VoteError::AlreadyVoted => {
+                ApiError::new(ErrorCode::Conflict, "Pemilih sudah memberikan suara")
+            }
+        })?;
+    let s = st.engine.snapshot();
+    let state = s.mock.clone().ok_or_else(not_found)?;
+    tracing::info!(
+        report_id = %report.id,
+        vote = vote.as_str(),
+        votes_applied,
+        status = report.status.as_str(),
+        "mock votes injected"
+    );
+    Ok(Json(Envelope {
+        data: VoteInputResponse {
+            report_id: report.id,
+            votes_applied,
+            status: report.status,
+            confirm_count: report.confirm_count,
+            dispute_count: report.dispute_count,
+            state,
+        },
+        meta: meta_from(&s),
+    }))
+}
+
+#[derive(Deserialize)]
+pub struct DisasterInputRequest {
+    action: Option<String>,
+    kind: Option<String>,
+    lat: Option<f64>,
+    lon: Option<f64>,
+    id: Option<String>,
+    duration_s: Option<i64>,
+}
+
+#[derive(Serialize)]
+pub struct DisasterInputResponse {
+    action: String,
+    id: Option<String>,
+    kind: Option<String>,
+    cleared: usize,
+    state: MockState,
+}
+
+pub async fn inject_disaster(
+    State(st): State<AppState>,
+    body: Result<Json<DisasterInputRequest>, axum::extract::rejection::JsonRejection>,
+) -> Result<Json<Envelope<DisasterInputResponse>>, ApiError> {
+    if !st.engine.mock_enabled() {
+        return Err(not_found());
+    }
+    let Json(req) = body.map_err(bad_json)?;
+    let action = req.action.as_deref().unwrap_or("inject");
+    let now = Utc::now();
+    let (id, kind_str, cleared) = match action {
+        "inject" => {
+            let kind_raw = req.kind.as_deref().unwrap_or("flood");
+            let kind = DisasterInputKind::parse(kind_raw).ok_or_else(|| {
+                ApiError::new(
+                    ErrorCode::ValidationError,
+                    "kind harus flood, earthquake, fire, haze, wind, volcano, road_closure, atau event_crowd",
+                )
+            })?;
+            let (Some(lat), Some(lon)) = (req.lat, req.lon) else {
+                return Err(ApiError::new(
+                    ErrorCode::ValidationError,
+                    "lat dan lon wajib diisi untuk action=inject",
+                ));
+            };
+            CellId::of(lat, lon).ok_or_else(|| {
+                ApiError::new(ErrorCode::ValidationError, "Lokasi di luar wilayah layanan")
+            })?;
+            let duration_s = req.duration_s.unwrap_or(300);
+            if !(30..=3600).contains(&duration_s) {
+                return Err(ApiError::new(
+                    ErrorCode::ValidationError,
+                    "duration_s harus antara 30 dan 3600",
+                ));
+            }
+            let injected_id = st
+                .engine
+                .update_mock(now, |g, w| {
+                    g.inject_disaster(w, kind, lat, lon, duration_s, now)
+                })
+                .ok_or_else(not_found)?
+                .map_err(|m| ApiError::new(ErrorCode::ValidationError, m))?;
+            tracing::info!(id = %injected_id, kind = kind.as_str(), "mock disaster/hazard injected");
+            (Some(injected_id), Some(kind.as_str().to_string()), 0)
+        }
+        "clear" => {
+            let kind = match req.kind.as_deref() {
+                Some(k) => Some(DisasterInputKind::parse(k).ok_or_else(|| {
+                    ApiError::new(
+                        ErrorCode::ValidationError,
+                        "kind harus flood, earthquake, fire, haze, wind, volcano, road_closure, atau event_crowd",
+                    )
+                })?),
+                None => None,
+            };
+            let n = st
+                .engine
+                .update_mock(now, |g, w| {
+                    g.clear_disaster(w, req.id.as_deref(), kind, now)
+                })
+                .ok_or_else(not_found)?;
+            tracing::info!(cleared = n, id = ?req.id, kind = ?req.kind, "mock disaster/hazard cleared");
+            (req.id, kind.map(|k| k.as_str().to_string()), n)
+        }
+        _ => {
+            return Err(ApiError::new(
+                ErrorCode::ValidationError,
+                "action harus inject atau clear",
+            ));
+        }
+    };
+    let s = st.engine.snapshot();
+    let state = s.mock.clone().ok_or_else(not_found)?;
+    Ok(Json(Envelope {
+        data: DisasterInputResponse {
+            action: action.to_string(),
+            id,
+            kind: kind_str,
+            cleared,
+            state,
+        },
+        meta: meta_from(&s),
+    }))
+}
+
+#[derive(Deserialize)]
+pub struct UpstreamInputRequest {
+    upstream: String,
+    down: bool,
+    duration_s: Option<i64>,
+}
+
+pub async fn set_upstream(
+    State(st): State<AppState>,
+    body: Result<Json<UpstreamInputRequest>, axum::extract::rejection::JsonRejection>,
+) -> Result<Json<Envelope<MockState>>, ApiError> {
+    if !st.engine.mock_enabled() {
+        return Err(not_found());
+    }
+    let Json(req) = body.map_err(bad_json)?;
+    let duration_s = req.duration_s.unwrap_or(3600);
+    if !(5..=3600).contains(&duration_s) {
+        return Err(ApiError::new(
+            ErrorCode::ValidationError,
+            "duration_s harus antara 5 dan 3600",
+        ));
+    }
+    let now = Utc::now();
+    st.engine
+        .update_mock(now, |g, w| {
+            g.set_upstream_fault(w, &req.upstream, req.down, duration_s, now)
+        })
+        .ok_or_else(not_found)?
+        .map_err(|m| ApiError::new(ErrorCode::ValidationError, m))?;
+    tracing::info!(upstream = %req.upstream, down = req.down, "mock upstream fault updated");
+    envelope(&st)
 }

@@ -18,6 +18,8 @@ pub struct Config {
     pub admin_api_key: Option<String>,
     pub mock_mode: bool,
     pub mock_seed: u64,
+    pub mock_panel_cors_origin: Option<String>,
+    pub mock_panel_enabled: bool,
     pub timeout_ms: u64,
     pub partner_refresh_s: u64,
     pub risk_refresh_s: u64,
@@ -55,6 +57,8 @@ impl std::fmt::Debug for Config {
             .field("admin_api_key", &redacted(&self.admin_api_key))
             .field("mock_mode", &self.mock_mode)
             .field("mock_seed", &self.mock_seed)
+            .field("mock_panel_cors_origin", &self.mock_panel_cors_origin)
+            .field("mock_panel_enabled", &self.mock_panel_enabled)
             .field("timeout_ms", &self.timeout_ms)
             .field("partner_refresh_s", &self.partner_refresh_s)
             .field("risk_refresh_s", &self.risk_refresh_s)
@@ -135,6 +139,8 @@ impl Config {
                 Some(s) => s.parse().map_err(|_| "MOCK_SEED must be an integer")?,
                 None => random_seed(),
             },
+            mock_panel_cors_origin: get("MOCK_PANEL_CORS_ORIGIN"),
+            mock_panel_enabled: opt_bool(&get, "MOCK_PANEL_ENABLED")?.unwrap_or(false),
             timeout_ms: num(&get, "UPSTREAM_TIMEOUT_MS", 5000)?.clamp(500, 30_000),
             partner_refresh_s: num(&get, "PARTNER_REFRESH_SECONDS", 300)?.max(10),
             risk_refresh_s: num(&get, "RISK_REFRESH_SECONDS", 30)?.max(5),

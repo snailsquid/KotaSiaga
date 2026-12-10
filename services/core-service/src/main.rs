@@ -193,11 +193,12 @@ fn spawn_ticker(
     every: std::time::Duration,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        let mut interval = tokio::time::interval(every);
-        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        interval.tick().await;
         loop {
-            interval.tick().await;
+            let sleep_for = engine
+                .mock_tick_interval_ms()
+                .map(std::time::Duration::from_millis)
+                .unwrap_or(every);
+            tokio::time::sleep(sleep_for).await;
             let e = engine.clone();
             // The tick is CPU work; keep it off the request-serving threads.
             let _ = tokio::task::spawn_blocking(move || e.tick(chrono::Utc::now())).await;

@@ -10,6 +10,10 @@ mod params;
 mod routes;
 mod user;
 
+use axum::extract::{Request as AxumRequest, State};
+use axum::http::{HeaderValue, Method, StatusCode as AxumStatusCode, header};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router, middleware};
 use serde_json::{Value, json};
@@ -34,6 +38,16 @@ pub fn router(state: AppState) -> Router {
         let admin = Router::new()
             .route("/_mock/state", get(mock::state))
             .route("/_mock/scenario", post(mock::scenario))
+            .route("/_mock/control", post(mock::control))
+            .route("/_mock/step", post(mock::step))
+            .route("/_mock/inputs/weather", post(mock::set_weather))
+            .route("/_mock/inputs/report", post(mock::inject_report))
+            .route(
+                "/_mock/inputs/report/{id}/vote",
+                post(mock::inject_report_vote),
+            )
+            .route("/_mock/inputs/disaster", post(mock::inject_disaster))
+            .route("/_mock/inputs/upstream", post(mock::set_upstream))
             .route_layer(middleware::from_fn(auth::require_admin));
         keyed.merge(admin)
     } else {
@@ -67,7 +81,70 @@ pub fn router(state: AppState) -> Router {
         .nest("/api", api)
         .fallback(|| async { ApiError::new(ErrorCode::NotFound, "Endpoint tidak ditemukan") })
         .layer(middleware::from_fn(auth::log_request))
+        .layer(middleware::from_fn_with_state(state.clone(), optional_cors))
         .with_state(state)
+}
+
+fn match_cors_origin(configured: &str, req_origin: Option<&str>) -> Option<(String, bool)> {
+    let trimmed = configured.trim();
+    if trimmed == "*" {
+        return Some(("*".to_string(), false));
+    }
+    let origin = req_origin?;
+    for allowed in trimmed.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        if allowed == origin {
+            return Some((origin.to_string(), true));
+        }
+    }
+    None
+}
+
+async fn optional_cors(State(state): State<AppState>, req: AxumRequest, next: Next) -> Response {
+    let Some(configured) = state.config.mock_panel_cors_origin.as_deref() else {
+        return next.run(req).await;
+    };
+    let req_origin = req
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let matched = match_cors_origin(configured, req_origin.as_deref());
+    if req.method() == Method::OPTIONS {
+        let mut res = AxumStatusCode::NO_CONTENT.into_response();
+        if let Some((origin, vary)) = matched {
+            let h = res.headers_mut();
+            if let Ok(v) = HeaderValue::from_str(&origin) {
+                h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, v);
+            }
+            if vary {
+                h.insert(header::VARY, HeaderValue::from_static("Origin"));
+            }
+            h.insert(
+                header::ACCESS_CONTROL_ALLOW_METHODS,
+                HeaderValue::from_static("GET, POST, DELETE, OPTIONS"),
+            );
+            h.insert(
+                header::ACCESS_CONTROL_ALLOW_HEADERS,
+                HeaderValue::from_static("Content-Type, X-API-Key, Authorization"),
+            );
+            h.insert(
+                header::ACCESS_CONTROL_MAX_AGE,
+                HeaderValue::from_static("600"),
+            );
+        }
+        return res;
+    }
+    let mut res = next.run(req).await;
+    if let Some((origin, vary)) = matched {
+        let h = res.headers_mut();
+        if let Ok(v) = HeaderValue::from_str(&origin) {
+            h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, v);
+        }
+        if vary {
+            h.insert(header::VARY, HeaderValue::from_static("Origin"));
+        }
+    }
+    res
 }
 
 async fn health() -> Json<Value> {
@@ -88,9 +165,14 @@ mod tests {
     const SECRET: &str = "core-test-jwt-secret-0123456789abcdef";
 
     async fn state(mock: bool) -> AppState {
+        state_with_cors(mock, None).await
+    }
+
+    async fn state_with_cors(mock: bool, cors: Option<&str>) -> AppState {
         let config = crate::config::Config::from_lookup(|k| match k {
             "MOCK_SEED" => Some("1".into()),
             "MOCK_MODE" => Some(mock.to_string()),
+            "MOCK_PANEL_CORS_ORIGIN" => cors.map(str::to_string),
             "API_KEYS" => Some(format!("tourism:{KEY}")),
             "ADMIN_API_KEY" => Some(ADMIN.into()),
             "JWT_SECRET" => Some(SECRET.into()),
@@ -1015,5 +1097,657 @@ mod tests {
             .recv_timeout(RUN_FOR + StdDuration::from_secs(30))
             .expect("ticks and /_mock calls did not finish: deadlock between tick and /_mock?");
         assert!(ticks > 0 && calls > 0, "ticks {ticks}, calls {calls}");
+    }
+
+    async fn admin_post(st: &AppState, uri: &str, body: Value) -> (StatusCode, Value) {
+        let req = Request::post(uri)
+            .header("x-api-key", ADMIN)
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        send(st, req).await
+    }
+
+    #[tokio::test]
+    async fn mock_pause_prevents_random_ticks_and_step_advances_deterministically() {
+        let st = state(true).await;
+        let (s, b) = admin_post(
+            &st,
+            "/api/_mock/control",
+            json!({"paused": true, "auto_faults": false, "auto_rain": false, "tick_interval_ms": 2000}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{b}");
+        assert_eq!(b["data"]["paused"], true);
+        assert_eq!(b["data"]["auto_faults"], false);
+        assert_eq!(b["data"]["auto_rain"], false);
+        assert_eq!(b["data"]["tick_interval_ms"], 2000);
+        let tick0 = b["data"]["tick_count"].as_u64().unwrap();
+        let seq0 = b["meta"]["seq"].as_u64().unwrap();
+
+        let t0 = Utc::now();
+        for i in 1..=20 {
+            st.engine.tick(t0 + Duration::seconds(5 * i));
+        }
+        let (_, after_ticks) = get_with(&st, "/api/_mock/state", Some(ADMIN)).await;
+        assert_eq!(after_ticks["data"]["tick_count"].as_u64().unwrap(), tick0);
+        assert_eq!(after_ticks["meta"]["seq"].as_u64().unwrap(), seq0);
+        assert_eq!(after_ticks["data"]["upstreams_down"], json!([]));
+
+        let empty_step = Request::post("/api/_mock/step")
+            .header("x-api-key", ADMIN)
+            .body(Body::empty())
+            .unwrap();
+        let (s, stepped1) = send(&st, empty_step).await;
+        assert_eq!(s, StatusCode::OK, "{stepped1}");
+        assert_eq!(stepped1["data"]["tick_count"].as_u64().unwrap(), tick0 + 1);
+
+        let (s, stepped) = admin_post(&st, "/api/_mock/step", json!({"steps": 3})).await;
+        assert_eq!(s, StatusCode::OK, "{stepped}");
+        assert_eq!(stepped["data"]["tick_count"].as_u64().unwrap(), tick0 + 4);
+        assert_eq!(stepped["data"]["paused"], true);
+
+        let (s, _) = admin_post(&st, "/api/_mock/step", json!({"steps": 0})).await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+        let (s, _) = admin_post(&st, "/api/_mock/step", json!({"steps": 51})).await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+
+        let bad_json_req = Request::post("/api/_mock/step")
+            .header("x-api-key", ADMIN)
+            .header("content-type", "application/json")
+            .body(Body::from("{not-json"))
+            .unwrap();
+        let (s, bad_json_body) = send(&st, bad_json_req).await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(bad_json_body["error"]["code"], "validation_error");
+        assert!(bad_json_body["error"]["request_id"].is_string());
+    }
+
+    #[tokio::test]
+    async fn mock_pause_still_settles_expired_reports_storms_and_faults() {
+        let st = state(true).await;
+        assert_eq!(scenario(&st, "reset").await, StatusCode::ACCEPTED);
+        assert_eq!(
+            admin_post(&st, "/api/_mock/control", json!({"paused": true}))
+                .await
+                .0,
+            StatusCode::OK
+        );
+        let (s, rpt) = admin_post(
+            &st,
+            "/api/_mock/inputs/report",
+            json!({"category": "accident", "lat": -6.90, "lon": 107.61, "severity": 3}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED);
+        let rpt_id = rpt["data"]["report_id"].as_str().unwrap().to_string();
+        assert_eq!(
+            admin_post(
+                &st,
+                &format!("/api/_mock/inputs/report/{rpt_id}/vote"),
+                json!({"vote": "confirm", "count": 10}),
+            )
+            .await
+            .0,
+            StatusCode::OK
+        );
+        assert_eq!(
+            admin_post(
+                &st,
+                "/api/_mock/inputs/weather",
+                json!({
+                    "rain_mm_h": 0.0,
+                    "storm": {"lat": -6.90, "lon": 107.61, "radius_m": 2000.0, "peak_mm_h": 40.0, "duration_s": 60}
+                }),
+            )
+            .await
+            .0,
+            StatusCode::OK
+        );
+        assert_eq!(
+            admin_post(
+                &st,
+                "/api/_mock/inputs/upstream",
+                json!({"upstream": "tourism", "down": true, "duration_s": 10}),
+            )
+            .await
+            .0,
+            StatusCode::OK
+        );
+        assert_eq!(
+            admin_post(
+                &st,
+                "/api/_mock/inputs/disaster",
+                json!({"action": "inject", "kind": "flood", "lat": -6.90, "lon": 107.61, "duration_s": 60}),
+            )
+            .await
+            .0,
+            StatusCode::OK
+        );
+        assert_eq!(
+            admin_post(
+                &st,
+                "/api/_mock/inputs/disaster",
+                json!({"action": "inject", "kind": "road_closure", "lat": -6.90, "lon": 107.61, "duration_s": 60}),
+            )
+            .await
+            .0,
+            StatusCode::OK
+        );
+        let (_, before) = get_with(&st, "/api/_mock/state", Some(ADMIN)).await;
+        let tick0 = before["data"]["tick_count"].as_u64().unwrap();
+        assert_eq!(before["data"]["live_reports"], 2);
+        assert_eq!(before["data"]["active_disasters"], 1);
+        assert!(before["data"]["weather"]["storm"].is_object());
+        assert_eq!(before["data"]["upstreams_down"], json!(["tourism"]));
+
+        st.engine.tick(Utc::now() + Duration::seconds(90));
+
+        let (_, mid) = get_with(&st, "/api/_mock/state", Some(ADMIN)).await;
+        assert_eq!(mid["data"]["tick_count"].as_u64().unwrap(), tick0);
+        assert_eq!(mid["data"]["active_disasters"], 0);
+        assert_eq!(mid["data"]["active_disaster_signals"], json!([]));
+        assert_eq!(mid["data"]["live_reports"], 1);
+        assert!(mid["data"]["weather"]["storm"].is_null());
+        assert_eq!(mid["data"]["upstreams_down"], json!([]));
+
+        st.engine.tick(Utc::now() + Duration::minutes(40));
+
+        let (_, after) = get_with(&st, "/api/_mock/state", Some(ADMIN)).await;
+        assert_eq!(after["data"]["tick_count"].as_u64().unwrap(), tick0);
+        assert_eq!(after["data"]["live_reports"], 0);
+        assert_eq!(after["data"]["active_disasters"], 0);
+        assert!(after["data"]["weather"]["storm"].is_null());
+        assert_eq!(after["data"]["upstreams_down"], json!([]));
+        let (_, risk) = get(&st, "/api/risk?lat=-6.90&lon=107.61").await;
+        assert_eq!(risk["data"]["risk_level"], "safe");
+    }
+
+    #[tokio::test]
+    async fn mock_weather_input_validates_bounds_and_drives_real_risk() {
+        let st = state(true).await;
+        for bad in [-1.0, 60.1, 100.0] {
+            let (s, _) =
+                admin_post(&st, "/api/_mock/inputs/weather", json!({"rain_mm_h": bad})).await;
+            assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "rain={bad}");
+        }
+
+        let (s, b) = admin_post(
+            &st,
+            "/api/_mock/inputs/weather",
+            json!({"rain_mm_h": 0.0, "clear_storm": true}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{b}");
+        assert_eq!(b["data"]["weather"]["rain_mm_h"], 0.0);
+        let (_, risk_calm) = get(&st, "/api/risk?lat=-6.9&lon=107.6").await;
+        assert_eq!(risk_calm["data"]["risk_level"], "safe");
+
+        let (s, b) = admin_post(
+            &st,
+            "/api/_mock/inputs/weather",
+            json!({"rain_mm_h": 50.0, "temperature_offset_c": -1.5}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{b}");
+        assert_eq!(b["data"]["weather"]["rain_mm_h"], 50.0);
+        assert_eq!(b["data"]["weather"]["temperature_offset_c"], -1.5);
+        let (_, risk_rain) = get(&st, "/api/risk?lat=-6.9&lon=107.6").await;
+        assert_eq!(risk_rain["data"]["risk_level"], "caution");
+    }
+
+    #[tokio::test]
+    async fn mock_report_and_votes_run_real_verification_and_risk() {
+        let st = state(true).await;
+        assert_eq!(scenario(&st, "reset").await, StatusCode::ACCEPTED);
+        assert_eq!(
+            admin_post(&st, "/api/_mock/control", json!({"paused": true}))
+                .await
+                .0,
+            StatusCode::OK
+        );
+
+        let p = (-6.90, 107.61);
+        let (_, r0) = get(&st, &format!("/api/risk?lat={}&lon={}", p.0, p.1)).await;
+        assert_eq!(r0["data"]["risk_level"], "safe");
+
+        let (s, b) = admin_post(
+            &st,
+            "/api/_mock/inputs/report",
+            json!({"category": "flood", "lat": p.0, "lon": p.1, "severity": 3, "description": "Genangan uji demo"}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "{b}");
+        let rpt_id = b["data"]["report_id"].as_str().unwrap().to_string();
+        assert_eq!(b["data"]["status"], "waiting");
+        assert!(
+            b["data"]["state"]["recent_injected_reports"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["id"] == rpt_id && r["status"] == "waiting")
+        );
+
+        let (_, r_wait) = get(&st, &format!("/api/risk?lat={}&lon={}", p.0, p.1)).await;
+        assert_eq!(r_wait["data"]["risk_level"], "safe");
+
+        let (s, _) = admin_post(
+            &st,
+            &format!("/api/_mock/inputs/report/{rpt_id}/vote"),
+            json!({"vote": "upvote"}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+
+        let (s, v1) = admin_post(
+            &st,
+            &format!("/api/_mock/inputs/report/{rpt_id}/vote"),
+            json!({"vote": "confirm", "count": 1}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{v1}");
+        assert_eq!(v1["data"]["votes_applied"], 1);
+        assert_eq!(v1["data"]["confirm_count"], 1);
+        assert_eq!(v1["data"]["status"], "waiting");
+
+        let (s, v2) = admin_post(
+            &st,
+            &format!("/api/_mock/inputs/report/{rpt_id}/vote"),
+            json!({"vote": "confirm", "count": 10}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{v2}");
+        assert_eq!(v2["data"]["status"], "verified");
+
+        let (_, r_ver) = get(&st, &format!("/api/risk?lat={}&lon={}", p.0, p.1)).await;
+        assert_eq!(r_ver["data"]["risk_level"], "caution");
+
+        let (s, _) = admin_post(
+            &st,
+            &format!("/api/_mock/inputs/report/{rpt_id}/vote"),
+            json!({"vote": "confirm", "count": 1}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CONFLICT);
+
+        let (s, b2) = admin_post(
+            &st,
+            "/api/_mock/inputs/report",
+            json!({"category": "accident", "lat": p.0, "lon": p.1, "severity": 2}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED);
+        let rpt2 = b2["data"]["report_id"].as_str().unwrap().to_string();
+        let (s, d1) = admin_post(
+            &st,
+            &format!("/api/_mock/inputs/report/{rpt2}/vote"),
+            json!({"vote": "dispute", "count": 10}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{d1}");
+        assert_eq!(d1["data"]["status"], "expired");
+
+        let (s, missing) = admin_post(
+            &st,
+            "/api/_mock/inputs/report/rpt_missing/vote",
+            json!({"vote": "confirm", "count": 1}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "{missing}");
+        assert_eq!(missing["error"]["code"], "not_found");
+    }
+
+    #[tokio::test]
+    async fn mock_disaster_and_upstream_inputs_and_admin_auth() {
+        let st = state(true).await;
+        assert_eq!(scenario(&st, "reset").await, StatusCode::ACCEPTED);
+
+        let (s, b) = admin_post(
+            &st,
+            "/api/_mock/inputs/disaster",
+            json!({"action": "inject", "kind": "flood", "lat": -6.90, "lon": 107.61}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{b}");
+        let dis_id = b["data"]["id"].as_str().unwrap().to_string();
+        assert_eq!(b["data"]["state"]["active_disasters"], 1);
+
+        let (s, cleared) = admin_post(
+            &st,
+            "/api/_mock/inputs/disaster",
+            json!({"action": "clear", "id": dis_id}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{cleared}");
+        assert_eq!(cleared["data"]["cleared"], 1);
+        assert_eq!(cleared["data"]["state"]["active_disasters"], 0);
+
+        for kind in ["flood", "road_closure", "event_crowd"] {
+            assert_eq!(
+                admin_post(
+                    &st,
+                    "/api/_mock/inputs/disaster",
+                    json!({"action": "inject", "kind": kind, "lat": -6.90, "lon": 107.61}),
+                )
+                .await
+                .0,
+                StatusCode::OK
+            );
+        }
+        let (s, cleared_all) = admin_post(
+            &st,
+            "/api/_mock/inputs/disaster",
+            json!({"action": "clear"}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{cleared_all}");
+        assert_eq!(cleared_all["data"]["cleared"], 3);
+        assert_eq!(cleared_all["data"]["state"]["active_disasters"], 0);
+        assert_eq!(cleared_all["data"]["state"]["live_reports"], 0);
+
+        let (s, up_down) = admin_post(
+            &st,
+            "/api/_mock/inputs/upstream",
+            json!({"upstream": "tourism", "down": true}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{up_down}");
+        assert_eq!(up_down["data"]["upstreams_down"], json!(["tourism"]));
+        assert_eq!(stale(&st).await, true);
+
+        let (s, up_ok) = admin_post(
+            &st,
+            "/api/_mock/inputs/upstream",
+            json!({"upstream": "tourism", "down": false}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{up_ok}");
+        assert_eq!(up_ok["data"]["upstreams_down"], json!([]));
+        assert_eq!(stale(&st).await, false);
+
+        for path in [
+            "/api/_mock/control",
+            "/api/_mock/step",
+            "/api/_mock/inputs/weather",
+            "/api/_mock/inputs/report",
+            "/api/_mock/inputs/report/rpt_1/vote",
+            "/api/_mock/inputs/disaster",
+            "/api/_mock/inputs/upstream",
+        ] {
+            let no_key = Request::post(path)
+                .header("content-type", "application/json")
+                .body(Body::from("{}"))
+                .unwrap();
+            assert_eq!(
+                send(&st, no_key).await.0,
+                StatusCode::UNAUTHORIZED,
+                "{path}"
+            );
+            let group_key = Request::post(path)
+                .header("x-api-key", KEY)
+                .header("content-type", "application/json")
+                .body(Body::from("{}"))
+                .unwrap();
+            assert_eq!(
+                send(&st, group_key).await.0,
+                StatusCode::FORBIDDEN,
+                "{path}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn demo_beats_0_to_5_end_to_end() {
+        let st = state(true).await;
+
+        assert_eq!(scenario(&st, "reset").await, StatusCode::ACCEPTED);
+        let (s, ctrl) = admin_post(
+            &st,
+            "/api/_mock/control",
+            json!({"paused": true, "auto_faults": false, "auto_rain": false}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(ctrl["data"]["paused"], true);
+        let (_, risk0) = get(&st, "/api/risk?lat=-6.9025&lon=107.6188").await;
+        assert_eq!(risk0["data"]["risk_level"], "safe");
+
+        let (s, _) = admin_post(
+            &st,
+            "/api/_mock/inputs/weather",
+            json!({
+                "rain_mm_h": 50.0,
+                "storm": {"lat": -6.9025, "lon": 107.6188, "radius_m": 2500.0, "peak_mm_h": 45.0, "duration_s": 300}
+            }),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        let (_, risk1) = get(&st, "/api/risk?lat=-6.9025&lon=107.6188").await;
+        assert_eq!(risk1["data"]["risk_level"], "caution");
+
+        assert_eq!(
+            admin_post(
+                &st,
+                "/api/_mock/inputs/weather",
+                json!({"rain_mm_h": 0.0, "clear_storm": true})
+            )
+            .await
+            .0,
+            StatusCode::OK
+        );
+
+        let (s, rpt) = admin_post(
+            &st,
+            "/api/_mock/inputs/report",
+            json!({"category": "flood", "lat": -6.8942, "lon": 107.5880, "severity": 3}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED);
+        let rpt_id = rpt["data"]["report_id"].as_str().unwrap().to_string();
+        assert_eq!(rpt["data"]["status"], "waiting");
+        let (_, risk_wait) = get(&st, "/api/risk?lat=-6.8942&lon=107.5880").await;
+        assert_eq!(risk_wait["data"]["risk_level"], "safe");
+
+        let (s, voted) = admin_post(
+            &st,
+            &format!("/api/_mock/inputs/report/{rpt_id}/vote"),
+            json!({"vote": "confirm", "count": 10}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(voted["data"]["status"], "verified");
+        let (_, risk_ver) = get(&st, "/api/risk?lat=-6.8942&lon=107.5880").await;
+        assert_eq!(risk_ver["data"]["risk_level"], "caution");
+
+        let (s, _) = admin_post(
+            &st,
+            "/api/_mock/inputs/disaster",
+            json!({"action": "inject", "kind": "road_closure", "lat": -6.9050, "lon": 107.6100}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        let (s, _) = admin_post(
+            &st,
+            "/api/_mock/inputs/disaster",
+            json!({"action": "inject", "kind": "flood", "lat": -6.9050, "lon": 107.6100}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        let route_req = Request::post("/api/routes/safe")
+            .header("x-api-key", KEY)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"origin":{"lat":-6.9000,"lon":107.6000},"destination":{"lat":-6.9100,"lon":107.6200},"alternatives":3}"#,
+            ))
+            .unwrap();
+        let (s, route_body) = send(&st, route_req).await;
+        assert_eq!(s, StatusCode::OK, "{route_body}");
+        assert_ne!(
+            route_body["data"]["recommended_id"], "r1",
+            "real routing must avoid the injected hazard on the direct route"
+        );
+
+        let (s, _) = admin_post(
+            &st,
+            "/api/_mock/inputs/upstream",
+            json!({"upstream": "tourism", "down": true}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(stale(&st).await, true);
+        let (s, _) = admin_post(
+            &st,
+            "/api/_mock/inputs/upstream",
+            json!({"upstream": "all", "down": false}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(stale(&st).await, false);
+
+        assert_eq!(scenario(&st, "reset").await, StatusCode::ACCEPTED);
+        let (_, final_st) = get_with(&st, "/api/_mock/state", Some(ADMIN)).await;
+        assert_eq!(final_st["data"]["live_reports"], 0);
+        assert_eq!(final_st["data"]["active_disasters"], 0);
+        assert_eq!(final_st["data"]["weather"]["rain_mm_h"], 0.0);
+        assert_eq!(final_st["data"]["upstreams_down"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn mock_endpoints_return_404_when_mock_mode_is_disabled() {
+        let st = state(false).await;
+        let (s, body) = get_with(&st, "/api/_mock/state", Some(ADMIN)).await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "{body}");
+        assert_eq!(body["error"]["code"], "not_found");
+
+        for path in [
+            "/api/_mock/scenario",
+            "/api/_mock/control",
+            "/api/_mock/step",
+            "/api/_mock/inputs/weather",
+            "/api/_mock/inputs/report",
+            "/api/_mock/inputs/report/rpt_1/vote",
+            "/api/_mock/inputs/disaster",
+            "/api/_mock/inputs/upstream",
+        ] {
+            let (s, body) = admin_post(&st, path, json!({})).await;
+            assert_eq!(s, StatusCode::NOT_FOUND, "{path}: {body}");
+            assert_eq!(body["error"]["code"], "not_found", "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn cors_headers_follow_mock_panel_cors_origin() {
+        let allowlist = state_with_cors(
+            true,
+            Some("http://localhost:8090, https://kotasiaga-int.arkk.dev"),
+        )
+        .await;
+        let preflight = Request::builder()
+            .method("OPTIONS")
+            .uri("/api/_mock/state")
+            .header("origin", "http://localhost:8090")
+            .header("access-control-request-method", "GET")
+            .header("access-control-request-headers", "x-api-key")
+            .body(Body::empty())
+            .unwrap();
+        let res = router(allowlist.clone()).oneshot(preflight).await.unwrap();
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+        assert_eq!(
+            res.headers()
+                .get("access-control-allow-origin")
+                .and_then(|v| v.to_str().ok()),
+            Some("http://localhost:8090")
+        );
+        assert!(
+            res.headers()
+                .get("access-control-allow-headers")
+                .and_then(|v| v.to_str().ok())
+                .unwrap()
+                .contains("X-API-Key")
+        );
+        assert_eq!(
+            res.headers().get("vary").and_then(|v| v.to_str().ok()),
+            Some("Origin")
+        );
+        assert!(
+            res.headers()
+                .get("access-control-allow-credentials")
+                .is_none()
+        );
+
+        let allowed_get = Request::builder()
+            .method("GET")
+            .uri("/api/health")
+            .header("origin", "https://kotasiaga-int.arkk.dev")
+            .body(Body::empty())
+            .unwrap();
+        let res = router(allowlist.clone())
+            .oneshot(allowed_get)
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(
+            res.headers()
+                .get("access-control-allow-origin")
+                .and_then(|v| v.to_str().ok()),
+            Some("https://kotasiaga-int.arkk.dev")
+        );
+        assert_eq!(
+            res.headers().get("vary").and_then(|v| v.to_str().ok()),
+            Some("Origin")
+        );
+        assert!(
+            res.headers()
+                .get("access-control-allow-credentials")
+                .is_none()
+        );
+
+        let denied = Request::builder()
+            .method("GET")
+            .uri("/api/health")
+            .header("origin", "https://evil.example")
+            .body(Body::empty())
+            .unwrap();
+        let res = router(allowlist.clone()).oneshot(denied).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert!(res.headers().get("access-control-allow-origin").is_none());
+        assert!(
+            res.headers()
+                .get("access-control-allow-credentials")
+                .is_none()
+        );
+
+        let wildcard = state_with_cors(true, Some("*")).await;
+        let wild_req = Request::builder()
+            .method("OPTIONS")
+            .uri("/api/_mock/state")
+            .header("origin", "https://any.example")
+            .body(Body::empty())
+            .unwrap();
+        let res = router(wildcard.clone()).oneshot(wild_req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+        assert_eq!(
+            res.headers()
+                .get("access-control-allow-origin")
+                .and_then(|v| v.to_str().ok()),
+            Some("*")
+        );
+        assert!(res.headers().get("vary").is_none());
+        assert!(
+            res.headers()
+                .get("access-control-allow-credentials")
+                .is_none()
+        );
+
+        let disabled = state_with_cors(true, None).await;
+        let no_cors = Request::builder()
+            .method("GET")
+            .uri("/api/health")
+            .header("origin", "http://localhost:8090")
+            .body(Body::empty())
+            .unwrap();
+        let res = router(disabled).oneshot(no_cors).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert!(res.headers().get("access-control-allow-origin").is_none());
     }
 }

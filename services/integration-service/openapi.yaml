@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: KotaSiaga Layanan Integrasi API
-  version: 1.0.0
+  version: 1.1.0
   license:
     name: For coursework (TST x PWAM, ITB); test data only
     url: https://kotasiaga-int.arkk.dev/api/openapi.yaml
@@ -486,14 +486,47 @@ paths:
   /_mock/state:
     get:
       tags: [mock]
-      summary: Mock seed and upstreams currently down
+      summary: Mock seed, upstreams currently down, and per-partner fault/latency states
       operationId: mockState
       security:
         - ApiKey: []
       responses:
         '200': { $ref: '#/components/responses/MockState' }
         '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
+  /_mock/inputs/partner:
+    post:
+      tags: [mock]
+      summary: Toggle per-partner availability, simulated latency, or HTTP error status
+      operationId: setMockPartner
+      security:
+        - ApiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [partner]
+              properties:
+                partner: { type: string, enum: [tourism, health, kotasiaga, all] }
+                down: { type: boolean }
+                duration_s: { type: integer, minimum: 5, maximum: 3600, default: 3600 }
+                latency_ms: { type: integer, minimum: 0, maximum: 10000 }
+                status_code:
+                  type: integer
+                  nullable: true
+                  description: 'Simulated 5xx HTTP status (500-599), or 0 / null to clear'
+                auto_faults:
+                  type: boolean
+                  description: 'Enable or disable random background partner faults in mock mode'
+      responses:
+        '200': { $ref: '#/components/responses/MockState' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
 
 components:
   securitySchemes:
@@ -535,11 +568,18 @@ components:
                 type: object
                 properties:
                   seed: { type: integer, format: int64 }
+                  auto_faults: { type: boolean }
                   upstreams_down:
                     type: array
                     items: { type: string }
                   tourism: { type: string, enum: [mock, live] }
                   health: { type: string, enum: [mock, live] }
+                  partners:
+                    type: object
+                    properties:
+                      tourism: { $ref: '#/components/schemas/PartnerMockState' }
+                      health: { $ref: '#/components/schemas/PartnerMockState' }
+                      kotasiaga: { $ref: '#/components/schemas/PartnerMockState' }
               meta: { $ref: '#/components/schemas/Meta' }
     Error:
       description: Error envelope
@@ -635,6 +675,17 @@ components:
               items: { type: string, example: o_negative }
             updated_at: { type: string, format: date-time, nullable: true }
         - $ref: '#/components/schemas/Risk'
+
+    PartnerMockState:
+      type: object
+      required: [mode, down, stale, latency_ms]
+      properties:
+        mode: { type: string, enum: [live, mock] }
+        down: { type: boolean }
+        stale: { type: boolean }
+        latency_ms: { type: integer, minimum: 0 }
+        status_code: { type: integer, nullable: true }
+        last_error: { type: string, nullable: true }
 
     Error:
       type: object

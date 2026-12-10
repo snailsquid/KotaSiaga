@@ -673,3 +673,377 @@ async fn rate_limited_per_client() {
         StatusCode::OK
     );
 }
+
+#[tokio::test]
+async fn mock_partner_inputs_toggle_faults_latency_and_status() {
+    let e = env(&[("MOCK_MODE", "true")], true).await;
+
+    let (s, st) = call(
+        &e.app,
+        "GET",
+        "/api/_mock/state",
+        &[("x-api-key", ADMIN)],
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{st}");
+    assert_eq!(st["data"]["partners"]["tourism"]["down"], false);
+    assert_eq!(st["data"]["partners"]["tourism"]["latency_ms"], 0);
+    assert_eq!(st["data"]["partners"]["health"]["down"], false);
+    assert_eq!(st["data"]["partners"]["kotasiaga"]["down"], false);
+
+    let (s, st) = call(
+        &e.app,
+        "POST",
+        "/api/_mock/inputs/partner",
+        &[("x-api-key", ADMIN)],
+        Some(json!({"partner": "health", "down": true, "latency_ms": 25})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{st}");
+    assert_eq!(st["data"]["partners"]["health"]["down"], true);
+    assert_eq!(st["data"]["partners"]["health"]["stale"], true);
+    assert_eq!(st["data"]["partners"]["health"]["latency_ms"], 25);
+    assert_eq!(st["data"]["upstreams_down"], json!(["health"]));
+
+    let (s, dest) = call(&e.app, "GET", "/api/destination-points", &[K], None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(dest["meta"]["stale"], true);
+
+    let (s, st) = call(
+        &e.app,
+        "POST",
+        "/api/_mock/inputs/partner",
+        &[("x-api-key", ADMIN)],
+        Some(json!({"partner": "tourism", "status_code": 503})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{st}");
+    assert_eq!(st["data"]["partners"]["tourism"]["status_code"], 503);
+    assert_eq!(st["data"]["partners"]["tourism"]["stale"], true);
+    assert_eq!(st["data"]["partners"]["tourism"]["last_error"], "http_503");
+
+    let (s, st) = call(
+        &e.app,
+        "POST",
+        "/api/_mock/inputs/partner",
+        &[("x-api-key", ADMIN)],
+        Some(json!({"partner": "all", "down": false, "latency_ms": 0, "status_code": null})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{st}");
+    assert_eq!(st["data"]["upstreams_down"], json!([]));
+    assert_eq!(st["data"]["partners"]["health"]["down"], false);
+    assert_eq!(st["data"]["partners"]["health"]["stale"], false);
+    assert_eq!(
+        st["data"]["partners"]["tourism"]["status_code"],
+        Value::Null
+    );
+    assert_eq!(st["data"]["partners"]["tourism"]["stale"], false);
+
+    assert_eq!(
+        call(
+            &e.app,
+            "POST",
+            "/api/_mock/inputs/partner",
+            &[("x-api-key", ADMIN)],
+            Some(json!({"partner": "unknown", "down": true})),
+        )
+        .await
+        .0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        call(
+            &e.app,
+            "POST",
+            "/api/_mock/inputs/partner",
+            &[("x-api-key", ADMIN)],
+            Some(json!({"partner": "tourism", "status_code": 200})),
+        )
+        .await
+        .0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        call(
+            &e.app,
+            "POST",
+            "/api/_mock/inputs/partner",
+            &[K],
+            Some(json!({"partner": "tourism", "down": true})),
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[tokio::test]
+async fn cors_headers_follow_mock_panel_cors_origin() {
+    let e = env(
+        &[
+            ("MOCK_MODE", "true"),
+            (
+                "MOCK_PANEL_CORS_ORIGIN",
+                "http://localhost:8090, https://kotasiaga-int.arkk.dev",
+            ),
+        ],
+        false,
+    )
+    .await;
+
+    let preflight = Request::builder()
+        .method("OPTIONS")
+        .uri("/api/_mock/state")
+        .header("origin", "http://localhost:8090")
+        .header("access-control-request-method", "GET")
+        .header("access-control-request-headers", "x-api-key")
+        .body(Body::empty())
+        .unwrap();
+    let res = router(e.app.clone()).oneshot(preflight).await.unwrap();
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    assert_eq!(
+        res.headers()
+            .get("access-control-allow-origin")
+            .and_then(|v| v.to_str().ok()),
+        Some("http://localhost:8090")
+    );
+    assert!(
+        res.headers()
+            .get("access-control-allow-headers")
+            .and_then(|v| v.to_str().ok())
+            .unwrap()
+            .contains("X-API-Key")
+    );
+    assert_eq!(
+        res.headers().get("vary").and_then(|v| v.to_str().ok()),
+        Some("Origin")
+    );
+
+    let bad_origin = Request::builder()
+        .method("GET")
+        .uri("/api/health")
+        .header("origin", "https://evil.example")
+        .body(Body::empty())
+        .unwrap();
+    let res = router(e.app.clone()).oneshot(bad_origin).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(res.headers().get("access-control-allow-origin").is_none());
+}
+
+#[tokio::test]
+async fn mock_panel_mount_is_disabled_by_default_and_serves_assets_when_enabled() {
+    let off = env(&[], false).await;
+    let res = router(off.app.clone())
+        .oneshot(Request::get("/_demo/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+
+    let on = env(&[("MOCK_PANEL_ENABLED", "true")], false).await;
+    let res = router(on.app.clone())
+        .oneshot(Request::get("/_demo/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(
+        res.headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .unwrap()
+            .starts_with("text/html")
+    );
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    assert!(
+        std::str::from_utf8(&body)
+            .unwrap()
+            .contains("KotaSiaga Demo Mock Panel")
+    );
+
+    for (path, prefix) in [
+        ("/_demo/app.js", "application/javascript"),
+        ("/_demo/styles.css", "text/css"),
+    ] {
+        let res = router(on.app.clone())
+            .oneshot(Request::get(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK, "{path}");
+        assert!(
+            res.headers()
+                .get("content-type")
+                .and_then(|v| v.to_str().ok())
+                .unwrap()
+                .starts_with(prefix),
+            "{path}"
+        );
+    }
+
+    for path in ["/_demo", "/mock-panel"] {
+        let res = router(off.app.clone())
+            .oneshot(Request::get(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND, "off {path}");
+
+        let res = router(on.app.clone())
+            .oneshot(Request::get(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::TEMPORARY_REDIRECT, "on {path}");
+        assert_eq!(
+            res.headers().get("location").and_then(|v| v.to_str().ok()),
+            Some("/_demo/"),
+            "{path}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn mock_endpoints_return_404_when_mock_mode_is_disabled() {
+    let e = env(&[("MOCK_MODE", "false")], false).await;
+    let (s, b) = call(
+        &e.app,
+        "GET",
+        "/api/_mock/state",
+        &[("x-api-key", ADMIN)],
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "{b}");
+    assert_eq!(b["error"]["code"], "not_found");
+
+    for (path, body) in [
+        ("/api/_mock/scenario", json!({"name": "recover"})),
+        (
+            "/api/_mock/inputs/partner",
+            json!({"partner": "tourism", "down": true}),
+        ),
+    ] {
+        let (s, b) = call(&e.app, "POST", path, &[("x-api-key", ADMIN)], Some(body)).await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "{path}: {b}");
+        assert_eq!(b["error"]["code"], "not_found", "{path}");
+    }
+}
+
+#[tokio::test]
+async fn mock_partner_kotasiaga_faults_status_zero_and_auto_faults() {
+    let e = env(&[("MOCK_MODE", "true")], true).await;
+
+    let (s, risk_ok) = call(&e.app, "GET", "/api/risk?lat=-6.9&lon=107.6", &[K], None).await;
+    assert_eq!(s, StatusCode::OK, "{risk_ok}");
+    assert_eq!(risk_ok["meta"]["stale"], false);
+
+    let (s, st) = call(
+        &e.app,
+        "POST",
+        "/api/_mock/inputs/partner",
+        &[("x-api-key", ADMIN)],
+        Some(json!({"partner": "kotasiaga", "down": true})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{st}");
+    assert_eq!(st["data"]["partners"]["kotasiaga"]["down"], true);
+    assert_eq!(st["data"]["partners"]["kotasiaga"]["stale"], true);
+    assert_eq!(st["data"]["upstreams_down"], json!(["kotasiaga"]));
+
+    let (s, risk_stale) = call(&e.app, "GET", "/api/risk?lat=-6.9&lon=107.6", &[K], None).await;
+    assert_eq!(s, StatusCode::OK, "{risk_stale}");
+    assert_eq!(risk_stale["meta"]["stale"], true);
+
+    let (s, st) = call(
+        &e.app,
+        "POST",
+        "/api/_mock/inputs/partner",
+        &[("x-api-key", ADMIN)],
+        Some(json!({"partner": "kotasiaga", "down": false, "status_code": 503})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{st}");
+    assert_eq!(st["data"]["partners"]["kotasiaga"]["down"], false);
+    assert_eq!(st["data"]["partners"]["kotasiaga"]["status_code"], 503);
+    assert_eq!(st["data"]["partners"]["kotasiaga"]["stale"], true);
+
+    let (s, st) = call(
+        &e.app,
+        "POST",
+        "/api/_mock/inputs/partner",
+        &[("x-api-key", ADMIN)],
+        Some(json!({"partner": "kotasiaga", "status_code": 0})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{st}");
+    assert_eq!(
+        st["data"]["partners"]["kotasiaga"]["status_code"],
+        Value::Null
+    );
+    assert_eq!(st["data"]["partners"]["kotasiaga"]["stale"], false);
+
+    assert_eq!(st["data"]["auto_faults"], true);
+    let (s, st) = call(
+        &e.app,
+        "POST",
+        "/api/_mock/inputs/partner",
+        &[("x-api-key", ADMIN)],
+        Some(json!({"partner": "all", "auto_faults": false})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{st}");
+    assert_eq!(st["data"]["auto_faults"], false);
+    for _ in 0..500 {
+        e.app.maybe_fault();
+    }
+    assert!(e.app.faults.down().is_empty());
+}
+
+#[tokio::test]
+async fn mock_partner_latency_respects_timeout_and_bounds_handler() {
+    let e = env(
+        &[("MOCK_MODE", "true"), ("UPSTREAM_TIMEOUT_MS", "500")],
+        true,
+    )
+    .await;
+
+    let (s, st) = call(
+        &e.app,
+        "POST",
+        "/api/_mock/inputs/partner",
+        &[("x-api-key", ADMIN)],
+        Some(json!({"partner": "tourism", "latency_ms": 600})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{st}");
+    assert_eq!(st["data"]["partners"]["tourism"]["stale"], true);
+    assert_eq!(st["data"]["partners"]["tourism"]["last_error"], "timeout");
+
+    let (s, pts) = call(&e.app, "GET", "/api/monitor-points", &[K], None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(pts["meta"]["stale"], true);
+    assert!(!pts["data"].as_array().unwrap().is_empty());
+
+    let started = std::time::Instant::now();
+    let (s, st) = call(
+        &e.app,
+        "POST",
+        "/api/_mock/inputs/partner",
+        &[("x-api-key", ADMIN)],
+        Some(json!({"partner": "kotasiaga", "latency_ms": 600})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{st}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(4));
+    assert_eq!(st["data"]["partners"]["kotasiaga"]["stale"], true);
+
+    let (s, st) = call(
+        &e.app,
+        "POST",
+        "/api/_mock/inputs/partner",
+        &[("x-api-key", ADMIN)],
+        Some(json!({"partner": "all", "down": false, "latency_ms": 0, "status_code": null})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{st}");
+    assert_eq!(st["data"]["partners"]["tourism"]["stale"], false);
+    assert_eq!(st["data"]["partners"]["kotasiaga"]["stale"], false);
+}

@@ -3,17 +3,17 @@
 
 mod rng;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use chrono::{DateTime, Duration, Utc};
 use serde::Serialize;
 
 use crate::config::MockConfig;
 use crate::engine::World;
-use crate::reports::{Category, NewReport, ReportStatus};
-use crate::risk::inputs::{DisasterKind, Storm, WeatherState};
+use crate::reports::{Category, NewReport, Report, ReportStatus, clean_description};
+use crate::risk::inputs::{DisasterKind, DisasterSignal, Storm, WeatherState, round1};
 use crate::rules::{MAX_LIVE_REPORTS_MOCK, MOCK_AREA};
-use crate::verification::Vote;
+use crate::verification::{Vote, VoteError};
 use rng::Rng;
 
 pub const SCENARIOS: [&str; 8] = [
@@ -64,28 +64,124 @@ fn description(c: Category, n: i64) -> String {
     opts[n as usize % opts.len()].to_string()
 }
 
+const MAX_TRACKED_INJECTED_REPORTS: usize = 30;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DisasterInputKind {
+    Flood,
+    Earthquake,
+    Fire,
+    Haze,
+    Wind,
+    Volcano,
+    RoadClosure,
+    EventCrowd,
+}
+
+impl DisasterInputKind {
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "flood" => Self::Flood,
+            "earthquake" => Self::Earthquake,
+            "fire" => Self::Fire,
+            "haze" => Self::Haze,
+            "wind" => Self::Wind,
+            "volcano" => Self::Volcano,
+            "road_closure" => Self::RoadClosure,
+            "event_crowd" => Self::EventCrowd,
+            _ => return None,
+        })
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Flood => "flood",
+            Self::Earthquake => "earthquake",
+            Self::Fire => "fire",
+            Self::Haze => "haze",
+            Self::Wind => "wind",
+            Self::Volcano => "volcano",
+            Self::RoadClosure => "road_closure",
+            Self::EventCrowd => "event_crowd",
+        }
+    }
+
+    fn as_disaster_kind(self) -> Option<DisasterKind> {
+        Some(match self {
+            Self::Flood => DisasterKind::Flood,
+            Self::Earthquake => DisasterKind::Earthquake,
+            Self::Fire => DisasterKind::Fire,
+            Self::Haze => DisasterKind::Haze,
+            Self::Wind => DisasterKind::Wind,
+            Self::Volcano => DisasterKind::Volcano,
+            Self::RoadClosure | Self::EventCrowd => return None,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct MockStormSummary {
+    pub lat: f64,
+    pub lon: f64,
+    pub radius_m: f64,
+    pub peak_mm_h: f64,
+    pub ends_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct MockWeatherSummary {
+    pub rain_mm_h: f64,
+    pub temperature_offset_c: f64,
+    pub storm: Option<MockStormSummary>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct InjectedReportSummary {
+    pub id: String,
+    pub category: Category,
+    pub status: ReportStatus,
+    pub lat: f64,
+    pub lon: f64,
+    pub severity: u8,
+    pub confirm_count: u32,
+    pub dispute_count: u32,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct MockState {
     pub seed: u64,
     pub tick_seconds: u64,
     pub time_scale: u32,
     pub tick: u64,
+    pub tick_count: u64,
+    pub tick_interval_ms: u64,
+    pub paused: bool,
+    pub auto_faults: bool,
+    pub auto_rain: bool,
     pub active_scenario: Option<String>,
     pub live_reports: usize,
     pub active_disasters: usize,
     pub upstreams_down: Vec<String>,
+    pub weather: MockWeatherSummary,
+    pub active_disaster_signals: Vec<DisasterSignal>,
+    pub recent_injected_reports: Vec<InjectedReportSummary>,
 }
 
 pub struct Generator {
     rng: Rng,
     seed: u64,
     tick_seconds: u64,
+    tick_interval_ms: u64,
     time_scale: u32,
     tick: u64,
+    paused: bool,
+    auto_faults: bool,
+    auto_rain: bool,
     users: Vec<String>,
     /// Hidden truth per report: true reports mostly get confirmed, false ones disputed.
     truth: HashMap<String, bool>,
     disaster_ends: HashMap<String, DateTime<Utc>>,
+    injected_reports: VecDeque<String>,
     idle_ticks: u32,
     last_seq: u64,
     active_scenario: Option<String>,
@@ -104,20 +200,33 @@ impl Generator {
             rng: Rng::new(cfg.seed),
             seed: cfg.seed,
             tick_seconds: cfg.tick_seconds,
+            tick_interval_ms: cfg.tick_seconds * 1000,
             time_scale: cfg.time_scale,
             tick: 0,
+            paused: !cfg.auto_tick,
+            auto_faults: true,
+            auto_rain: true,
             users: (1..=USERS).map(|i| format!("user_{i:02}")).collect(),
             truth: HashMap::new(),
             disaster_ends: HashMap::new(),
+            injected_reports: VecDeque::new(),
             idle_ticks: 0,
             last_seq: 0,
             active_scenario: None,
         };
-        g.seed_world(world, now);
+        g.seed_world(world, now, false);
         g
     }
 
-    fn seed_world(&mut self, w: &mut World, now: DateTime<Utc>) {
+    pub fn is_paused(&self) -> bool {
+        self.paused
+    }
+
+    pub fn tick_interval_ms(&self) -> u64 {
+        self.tick_interval_ms
+    }
+
+    fn seed_world(&mut self, w: &mut World, now: DateTime<Utc>, calm: bool) {
         for u in &self.users {
             let rep = self.rng.range(0.2, 1.0);
             w.verification.set_reputation(u, rep);
@@ -125,7 +234,7 @@ impl Generator {
         let weather = WeatherState {
             available: true,
             observed_at: now,
-            base_rain_mm_h: self.rng.range(0.0, 3.0),
+            base_rain_mm_h: if calm { 0.0 } else { self.rng.range(0.0, 3.0) },
             storm: None,
             temperature_offset_c: 0.0,
             live_forecast: None,
@@ -133,28 +242,83 @@ impl Generator {
         w.set_weather(weather, now);
     }
 
+    fn track_injected_report(&mut self, id: String) {
+        if self.injected_reports.len() >= MAX_TRACKED_INJECTED_REPORTS {
+            self.injected_reports.pop_back();
+        }
+        self.injected_reports.push_front(id);
+    }
+
     pub fn state(&self, w: &World, now: DateTime<Utc>) -> MockState {
+        let weather = w.weather();
+        let recent_injected_reports = self
+            .injected_reports
+            .iter()
+            .filter_map(|id| w.find_report(id))
+            .map(|r| InjectedReportSummary {
+                id: r.id.clone(),
+                category: r.category,
+                status: r.status,
+                lat: r.lat,
+                lon: r.lon,
+                severity: r.severity,
+                confirm_count: r.confirm_count,
+                dispute_count: r.dispute_count,
+            })
+            .collect();
         MockState {
             seed: self.seed,
             tick_seconds: self.tick_seconds,
             time_scale: self.time_scale,
             tick: self.tick,
+            tick_count: self.tick,
+            tick_interval_ms: self.tick_interval_ms,
+            paused: self.paused,
+            auto_faults: self.auto_faults,
+            auto_rain: self.auto_rain,
             active_scenario: self.active_scenario.clone(),
             live_reports: w.live_reports().count(),
             active_disasters: w.active_disasters().len(),
             upstreams_down: w.stale_upstreams(now),
+            weather: MockWeatherSummary {
+                rain_mm_h: round1(weather.base_rain_mm_h),
+                temperature_offset_c: round1(weather.temperature_offset_c),
+                storm: weather.storm.as_ref().map(|s| MockStormSummary {
+                    lat: s.lat,
+                    lon: s.lon,
+                    radius_m: s.radius_m,
+                    peak_mm_h: round1(s.peak_mm_h),
+                    ends_at: s.ends_at,
+                }),
+            },
+            active_disaster_signals: w.active_disasters().to_vec(),
+            recent_injected_reports,
         }
     }
 
     pub fn tick(&mut self, w: &mut World, now: DateTime<Utc>) {
+        if self.paused {
+            self.resolve_due_disasters(w, now);
+            return;
+        }
+        self.run_step(w, now);
+    }
+
+    pub fn step(&mut self, w: &mut World, now: DateTime<Utc>) {
+        self.run_step(w, now);
+    }
+
+    fn run_step(&mut self, w: &mut World, now: DateTime<Utc>) {
         self.tick += 1;
 
-        if w.stale_upstream(now).is_none() && self.rng.chance(0.03) {
+        if self.auto_faults && w.stale_upstream(now).is_none() && self.rng.chance(0.03) {
             let up = UPSTREAMS[self.rng.int(0, UPSTREAMS.len() as i64 - 1) as usize].to_string();
             w.set_stale(Some((up, now + Duration::seconds(self.rng.int(20, 40)))));
         }
 
-        self.weather_step(w, now, self.idle_ticks >= 3);
+        if self.auto_rain {
+            self.weather_step(w, now, self.idle_ticks >= 3);
+        }
         self.resolve_due_disasters(w, now);
 
         for _ in 0..self.rng.int(1, 3) {
@@ -165,7 +329,7 @@ impl Generator {
             }
         }
 
-        if now - w.last_transition_at() > Duration::seconds(120) {
+        if self.auto_rain && now - w.last_transition_at() > Duration::seconds(120) {
             self.rain_storm(w, now, None);
             self.active_scenario = Some("rain_storm".into());
         }
@@ -179,6 +343,265 @@ impl Generator {
         let live: std::collections::HashSet<&str> =
             w.live_reports().map(|r| r.id.as_str()).collect();
         self.truth.retain(|id, _| live.contains(id.as_str()));
+    }
+
+    pub fn set_control(
+        &mut self,
+        paused: Option<bool>,
+        auto_faults: Option<bool>,
+        auto_rain: Option<bool>,
+        tick_interval_ms: Option<u64>,
+    ) -> Result<(), String> {
+        if let Some(ms) = tick_interval_ms {
+            if !(1000..=60_000).contains(&ms) {
+                return Err("tick_interval_ms harus antara 1000 dan 60000".into());
+            }
+            self.tick_interval_ms = ms;
+            self.tick_seconds = (ms / 1000).max(1);
+        }
+        if let Some(p) = paused {
+            self.paused = p;
+        }
+        if let Some(f) = auto_faults {
+            self.auto_faults = f;
+        }
+        if let Some(r) = auto_rain {
+            self.auto_rain = r;
+        }
+        Ok(())
+    }
+
+    pub fn set_weather_input(
+        &mut self,
+        w: &mut World,
+        rain_mm_h: f64,
+        temperature_offset_c: Option<f64>,
+        clear_storm: bool,
+        storm: Option<Storm>,
+        now: DateTime<Utc>,
+    ) -> Result<(), String> {
+        if !rain_mm_h.is_finite() || !(0.0..=60.0).contains(&rain_mm_h) {
+            return Err("rain_mm_h harus antara 0 dan 60".into());
+        }
+        if let Some(t) = temperature_offset_c
+            && (!t.is_finite() || !(-10.0..=10.0).contains(&t))
+        {
+            return Err("temperature_offset_c harus antara -10 dan 10".into());
+        }
+        let mut next = w.weather().clone();
+        next.available = true;
+        next.observed_at = now;
+        next.base_rain_mm_h = rain_mm_h;
+        if let Some(t) = temperature_offset_c {
+            next.temperature_offset_c = t;
+        }
+        if clear_storm {
+            next.storm = None;
+        }
+        if let Some(s) = storm {
+            if !s.peak_mm_h.is_finite() || !(0.0..=60.0).contains(&s.peak_mm_h) {
+                return Err("storm.peak_mm_h harus antara 0 dan 60".into());
+            }
+            if !s.radius_m.is_finite() || !(500.0..=10_000.0).contains(&s.radius_m) {
+                return Err("storm.radius_m harus antara 500 dan 10000".into());
+            }
+            next.storm = Some(s);
+        }
+        w.set_weather(next, now);
+        Ok(())
+    }
+
+    pub fn inject_report(
+        &mut self,
+        w: &mut World,
+        category: Category,
+        (lat, lon): (f64, f64),
+        severity: u8,
+        desc_in: Option<String>,
+        now: DateTime<Utc>,
+    ) -> Result<Report, String> {
+        let desc = clean_description(desc_in).or_else(|| Some(description(category, 0)));
+        let new = NewReport {
+            category,
+            lat,
+            lon,
+            description: desc,
+            severity,
+            reporter: "user_01".into(),
+            origin: Default::default(),
+        };
+        let r = w.create_report(new, now)?;
+        self.truth.insert(r.id.clone(), true);
+        self.track_injected_report(r.id.clone());
+        Ok(r)
+    }
+
+    pub fn inject_report_vote(
+        &mut self,
+        w: &mut World,
+        report_id: &str,
+        vote: Vote,
+        count: u32,
+        now: DateTime<Utc>,
+    ) -> Result<(Report, u32), VoteError> {
+        let Some(existing) = w.find_report(report_id).cloned() else {
+            return Err(VoteError::NotFound);
+        };
+        if existing.status != ReportStatus::Waiting {
+            return Err(VoteError::NotWaiting);
+        }
+        let mut voters: Vec<String> = self
+            .users
+            .iter()
+            .filter(|u| {
+                u.as_str() != existing.reporter.as_str() && !w.verification.has_voted(report_id, u)
+            })
+            .cloned()
+            .collect();
+        voters.sort_by(|a, b| {
+            w.verification
+                .reputation(b)
+                .total_cmp(&w.verification.reputation(a))
+        });
+        for i in 1..=40 {
+            let extra = format!("sim_voter_{i:02}");
+            if extra != existing.reporter && !w.verification.has_voted(report_id, &extra) {
+                voters.push(extra);
+            }
+        }
+        let mut latest = existing;
+        let mut applied = 0u32;
+        for u in voters.into_iter().take(count as usize) {
+            match w.vote(report_id, &u, vote, now) {
+                Ok(rep) => {
+                    applied += 1;
+                    latest = rep;
+                    if latest.status != ReportStatus::Waiting {
+                        break;
+                    }
+                }
+                Err(VoteError::NotWaiting) => break,
+                Err(e) => return Err(e),
+            }
+        }
+        Ok((latest, applied))
+    }
+
+    pub fn inject_disaster(
+        &mut self,
+        w: &mut World,
+        kind: DisasterInputKind,
+        lat: f64,
+        lon: f64,
+        duration_s: i64,
+        now: DateTime<Utc>,
+    ) -> Result<String, String> {
+        if let Some(dk) = kind.as_disaster_kind() {
+            let id = w.spawn_disaster(dk, lat, lon, now);
+            self.disaster_ends.insert(
+                id.clone(),
+                now + Duration::seconds(duration_s.clamp(30, 3600)),
+            );
+            return Ok(id);
+        }
+        let cat = match kind {
+            DisasterInputKind::RoadClosure => Category::RoadClosure,
+            DisasterInputKind::EventCrowd => Category::EventCrowd,
+            _ => unreachable!(),
+        };
+        let id = self
+            .verified_report_id(w, cat, Some((lat, lon)), now)
+            .ok_or_else(|| "Gagal menyuntikkan laporan bahaya".to_string())?;
+        w.set_mock_report_expiry(&id, now + Duration::seconds(duration_s.clamp(30, 3600)));
+        Ok(id)
+    }
+
+    pub fn clear_disaster(
+        &mut self,
+        w: &mut World,
+        id: Option<&str>,
+        kind: Option<DisasterInputKind>,
+        now: DateTime<Utc>,
+    ) -> usize {
+        if let Some(target) = id {
+            if w.active_disasters().iter().any(|d| d.id == target) {
+                self.disaster_ends.remove(target);
+                w.resolve_disaster(target, now);
+                return 1;
+            }
+            if w.expire_mock_report(target, now) {
+                self.truth.remove(target);
+                return 1;
+            }
+            return 0;
+        }
+        match kind {
+            Some(DisasterInputKind::RoadClosure) => {
+                w.expire_mock_reports_by_category(Category::RoadClosure, now)
+            }
+            Some(DisasterInputKind::EventCrowd) => {
+                w.expire_mock_reports_by_category(Category::EventCrowd, now)
+            }
+            Some(k) => {
+                let dk = k.as_disaster_kind().expect("disaster kind");
+                let ids: Vec<String> = w
+                    .active_disasters()
+                    .iter()
+                    .filter(|d| d.kind == dk)
+                    .map(|d| d.id.clone())
+                    .collect();
+                let n = ids.len();
+                for id in ids {
+                    self.disaster_ends.remove(&id);
+                    w.resolve_disaster(&id, now);
+                }
+                n
+            }
+            None => {
+                let ids: Vec<String> = w.active_disasters().iter().map(|d| d.id.clone()).collect();
+                let mut n = ids.len();
+                for id in ids {
+                    self.disaster_ends.remove(&id);
+                    w.resolve_disaster(&id, now);
+                }
+                n += w.expire_mock_reports_by_category(Category::RoadClosure, now);
+                n += w.expire_mock_reports_by_category(Category::EventCrowd, now);
+                let live: std::collections::HashSet<&str> =
+                    w.live_reports().map(|r| r.id.as_str()).collect();
+                self.truth.retain(|id, _| live.contains(id.as_str()));
+                n
+            }
+        }
+    }
+
+    pub fn set_upstream_fault(
+        &mut self,
+        w: &mut World,
+        upstream: &str,
+        down: bool,
+        duration_s: i64,
+        now: DateTime<Utc>,
+    ) -> Result<(), String> {
+        if upstream == "all" {
+            if down {
+                let until = now + Duration::seconds(duration_s.clamp(5, 3600));
+                for u in UPSTREAMS {
+                    w.mark_upstream(u, Some(until));
+                }
+            } else {
+                w.set_stale(None);
+            }
+            return Ok(());
+        }
+        if !UPSTREAMS.contains(&upstream) {
+            return Err(format!(
+                "upstream harus salah satu dari: {}, all",
+                UPSTREAMS.join(", ")
+            ));
+        }
+        let until = down.then(|| now + Duration::seconds(duration_s.clamp(5, 3600)));
+        w.mark_upstream(upstream, until);
+        Ok(())
     }
 
     fn weather_step(&mut self, w: &mut World, now: DateTime<Utc>, force: bool) {
@@ -316,6 +739,16 @@ impl Generator {
         at: Option<(f64, f64)>,
         now: DateTime<Utc>,
     ) {
+        let _ = self.verified_report_id(w, category, at, now);
+    }
+
+    fn verified_report_id(
+        &mut self,
+        w: &mut World,
+        category: Category,
+        at: Option<(f64, f64)>,
+        now: DateTime<Utc>,
+    ) -> Option<String> {
         let (lat, lon) = at.unwrap_or_else(|| random_point(&mut self.rng));
         let new = NewReport {
             category,
@@ -327,9 +760,10 @@ impl Generator {
             origin: Default::default(),
         };
         let Ok(r) = w.create_report(new, now) else {
-            return;
+            return None;
         };
         self.truth.insert(r.id.clone(), true);
+        self.track_injected_report(r.id.clone());
         let mut voters: Vec<String> = self.users[1..].to_vec();
         voters.sort_by(|a, b| {
             w.verification
@@ -342,6 +776,7 @@ impl Generator {
                 _ => {}
             }
         }
+        Some(r.id)
     }
 
     pub fn scenario(
@@ -391,7 +826,8 @@ impl Generator {
                 w.reset_inputs(now);
                 self.truth.clear();
                 self.disaster_ends.clear();
-                self.seed_world(w, now);
+                self.injected_reports.clear();
+                self.seed_world(w, now, true);
             }
             other => return Err(format!("Skenario tidak dikenal: {other}")),
         }

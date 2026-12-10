@@ -208,6 +208,64 @@ impl World {
         self.reports.iter()
     }
 
+    pub fn find_report(&self, id: &str) -> Option<&Report> {
+        self.reports
+            .iter()
+            .find(|r| r.id == id)
+            .or_else(|| self.archive.iter().find(|r| r.id == id))
+    }
+
+    pub fn set_mock_report_expiry(&mut self, id: &str, expires_at: DateTime<Utc>) {
+        if let Some(r) = self
+            .reports
+            .iter_mut()
+            .find(|r| r.id == id && r.origin == Origin::Mock)
+        {
+            r.expires_at = expires_at;
+        }
+    }
+
+    pub fn expire_mock_report(&mut self, id: &str, now: DateTime<Utc>) -> bool {
+        let Some(i) = self
+            .reports
+            .iter()
+            .position(|r| r.id == id && r.origin == Origin::Mock)
+        else {
+            return false;
+        };
+        let mut r = self.reports.remove(i);
+        r.status = ReportStatus::Expired;
+        self.verification.forget(&r.id);
+        let ev = DomainEvent::LaporanKedaluwarsa {
+            id: r.id.clone(),
+            category: r.category,
+            disputed: false,
+        };
+        self.archive_report(r);
+        self.emit(ev, now);
+        true
+    }
+
+    pub fn expire_mock_reports_by_category(
+        &mut self,
+        category: Category,
+        now: DateTime<Utc>,
+    ) -> usize {
+        let ids: Vec<String> = self
+            .reports
+            .iter()
+            .filter(|r| r.origin == Origin::Mock && r.category == category)
+            .map(|r| r.id.clone())
+            .collect();
+        let mut n = 0;
+        for id in ids {
+            if self.expire_mock_report(&id, now) {
+                n += 1;
+            }
+        }
+        n
+    }
+
     fn persist_report(&mut self, r: &Report) {
         if r.origin == Origin::User {
             self.outbox.push(PersistOp::UpsertReport(r.clone()));
@@ -525,6 +583,14 @@ impl World {
     /// Applies time-driven rules after any change: expiry, then risk.
     pub fn settle(&mut self, now: DateTime<Utc>) {
         self.expire_due(now);
+        if self
+            .weather
+            .storm
+            .as_ref()
+            .is_some_and(|s| s.ends_at <= now)
+        {
+            self.weather.storm = None;
+        }
         self.recompute_risk(now);
     }
 
@@ -677,6 +743,14 @@ impl Engine {
             let Inner { world, mock } = i;
             mock.as_mut().map(|g| f(g, world))
         })
+    }
+
+    pub fn mock_tick_interval_ms(&self) -> Option<u64> {
+        if !self.mock_enabled {
+            return None;
+        }
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.mock.as_ref().map(|g| g.tick_interval_ms())
     }
 
     /// One scheduler tick: the mock generator acts (if enabled), then rules settle.
