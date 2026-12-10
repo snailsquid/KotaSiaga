@@ -1399,6 +1399,7 @@ components:
         rain_mm_h: { type: number, minimum: 0, maximum: 60 }
         temperature_offset_c: { type: number }
         storm:
+          type: object
           allOf:
             - $ref: '#/components/schemas/MockStormSummary'
           nullable: true
