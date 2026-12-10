@@ -35,6 +35,8 @@
   let pollGeneration = 0;
   let coreState = null;
   let intState = null;
+  let lastSyncedRain = null;
+  let lastSyncedTempOffset = null;
 
   function loadSession() {
     const sameOriginInt =
@@ -79,6 +81,9 @@
     if (!key) {
       throw new Error(`${target} admin key is empty`);
     }
+    if (method !== "GET") {
+      pollGeneration += 1;
+    }
     const headers = { "X-API-Key": key };
     const opts = { method, headers };
     if (body !== undefined) {
@@ -93,6 +98,7 @@
       throw new Error(errMsg);
     }
     if (method !== "GET") {
+      pollGeneration += 1;
       log("ok", `${target.toUpperCase()} ${method} ${path} -> ${res.status}`);
     }
     return json;
@@ -133,6 +139,23 @@
     $("btn-pause-resume").textContent = d.paused ? "Resume Auto" : "Pause";
     $("toggle-auto-faults").checked = Boolean(d.auto_faults);
     $("toggle-auto-rain").checked = Boolean(d.auto_rain);
+
+    if (d.weather && typeof d.weather.rain_mm_h === "number") {
+      if (d.weather.rain_mm_h !== lastSyncedRain && document.activeElement !== $("weather-rain")) {
+        $("weather-rain").value = String(d.weather.rain_mm_h);
+        $("weather-rain-val").textContent = d.weather.rain_mm_h.toFixed(1);
+        lastSyncedRain = d.weather.rain_mm_h;
+      }
+    }
+    if (d.weather && typeof d.weather.temperature_offset_c === "number") {
+      if (
+        d.weather.temperature_offset_c !== lastSyncedTempOffset &&
+        document.activeElement !== $("weather-temp-offset")
+      ) {
+        $("weather-temp-offset").value = String(d.weather.temperature_offset_c);
+        lastSyncedTempOffset = d.weather.temperature_offset_c;
+      }
+    }
 
     renderInjectedReports(d.recent_injected_reports || []);
     renderActiveDisasters(d.active_disaster_signals || []);
@@ -191,7 +214,7 @@
         </div>
         <div class="btn-group">
           <button type="button" class="btn btn-sm" data-vote-id="${escapeHtml(r.id)}" data-vote="confirm" data-count="1" ${disabled}>+1 Confirm</button>
-          <button type="button" class="btn btn-sm btn-primary" data-vote-id="${escapeHtml(r.id)}" data-vote="confirm" data-count="6" ${disabled}>Verify</button>
+          <button type="button" class="btn btn-sm btn-primary" data-vote-id="${escapeHtml(r.id)}" data-vote="confirm" data-count="20" ${disabled}>Verify</button>
           <button type="button" class="btn btn-sm btn-danger" data-vote-id="${escapeHtml(r.id)}" data-vote="dispute" data-count="1" ${disabled}>+1 Dispute</button>
         </div>
       `;
@@ -242,6 +265,7 @@
       const i = intState.data;
       items.push(
         ["Integration Upstreams Down", (i.upstreams_down || []).join(", ") || "none"],
+        ["Integration Auto Faults", typeof i.auto_faults === "boolean" ? (i.auto_faults ? "ON" : "OFF") : "—"],
         ["Integration Seq", String(intState.meta?.seq ?? "—")]
       );
     }
@@ -348,6 +372,7 @@
             down: false,
             latency_ms: 0,
             status_code: null,
+            auto_faults: false,
           });
           renderIntState(ist);
         }
@@ -412,6 +437,7 @@
             down: false,
             latency_ms: 0,
             status_code: null,
+            auto_faults: false,
           });
           renderIntState(ist);
         }
@@ -472,11 +498,22 @@
       } catch (_) {}
     });
     $("toggle-auto-faults").addEventListener("change", async (e) => {
+      const enabled = e.target.checked;
       try {
         renderCoreState(
-          await apiCall("core", "POST", "/_mock/control", { auto_faults: e.target.checked })
+          await apiCall("core", "POST", "/_mock/control", { auto_faults: enabled })
         );
       } catch (_) {}
+      if ($("int-key").value.trim()) {
+        try {
+          renderIntState(
+            await apiCall("integration", "POST", "/_mock/inputs/partner", {
+              partner: "all",
+              auto_faults: enabled,
+            })
+          );
+        } catch (_) {}
+      }
     });
     $("toggle-auto-rain").addEventListener("change", async (e) => {
       try {
@@ -552,10 +589,14 @@
       } catch (_) {}
     });
     $("btn-clear-storm").addEventListener("click", async () => {
+      const rainMmH =
+        typeof coreState?.data?.weather?.rain_mm_h === "number"
+          ? coreState.data.weather.rain_mm_h
+          : Number($("weather-rain").value);
       try {
         renderCoreState(
           await apiCall("core", "POST", "/_mock/inputs/weather", {
-            rain_mm_h: Number($("weather-rain").value),
+            rain_mm_h: rainMmH,
             clear_storm: true,
           })
         );

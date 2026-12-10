@@ -518,6 +518,9 @@ paths:
                   type: integer
                   nullable: true
                   description: 'Simulated 5xx HTTP status (500-599), or 0 / null to clear'
+                auto_faults:
+                  type: boolean
+                  description: 'Enable or disable random background partner faults in mock mode'
       responses:
         '200': { $ref: '#/components/responses/MockState' }
         '401': { $ref: '#/components/responses/Error' }
@@ -565,6 +568,7 @@ components:
                 type: object
                 properties:
                   seed: { type: integer, format: int64 }
+                  auto_faults: { type: boolean }
                   upstreams_down:
                     type: array
                     items: { type: string }

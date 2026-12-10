@@ -298,6 +298,7 @@ impl Generator {
 
     pub fn tick(&mut self, w: &mut World, now: DateTime<Utc>) {
         if self.paused {
+            self.resolve_due_disasters(w, now);
             return;
         }
         self.run_step(w, now);
@@ -511,6 +512,7 @@ impl Generator {
         let id = self
             .verified_report_id(w, cat, Some((lat, lon)), now)
             .ok_or_else(|| "Gagal menyuntikkan laporan bahaya".to_string())?;
+        w.set_mock_report_expiry(&id, now + Duration::seconds(duration_s.clamp(30, 3600)));
         Ok(id)
     }
 
@@ -557,11 +559,16 @@ impl Generator {
             }
             None => {
                 let ids: Vec<String> = w.active_disasters().iter().map(|d| d.id.clone()).collect();
-                let n = ids.len();
+                let mut n = ids.len();
                 for id in ids {
                     self.disaster_ends.remove(&id);
                     w.resolve_disaster(&id, now);
                 }
+                n += w.expire_mock_reports_by_category(Category::RoadClosure, now);
+                n += w.expire_mock_reports_by_category(Category::EventCrowd, now);
+                let live: std::collections::HashSet<&str> =
+                    w.live_reports().map(|r| r.id.as_str()).collect();
+                self.truth.retain(|id, _| live.contains(id.as_str()));
                 n
             }
         }

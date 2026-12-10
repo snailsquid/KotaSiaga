@@ -215,6 +215,16 @@ impl World {
             .or_else(|| self.archive.iter().find(|r| r.id == id))
     }
 
+    pub fn set_mock_report_expiry(&mut self, id: &str, expires_at: DateTime<Utc>) {
+        if let Some(r) = self
+            .reports
+            .iter_mut()
+            .find(|r| r.id == id && r.origin == Origin::Mock)
+        {
+            r.expires_at = expires_at;
+        }
+    }
+
     pub fn expire_mock_report(&mut self, id: &str, now: DateTime<Utc>) -> bool {
         let Some(i) = self
             .reports

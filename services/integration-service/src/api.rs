@@ -857,6 +857,7 @@ fn mock_state(app: &App) -> Value {
     json!({
         "data": {
             "seed": app.cfg.mock_seed,
+            "auto_faults": app.auto_faults(),
             "upstreams_down": down,
             "tourism": if app.cfg.tourism.mock { "mock" } else { "live" },
             "health": if app.cfg.health.mock { "mock" } else { "live" },
@@ -951,6 +952,16 @@ async fn mock_partner(
             }
         },
     };
+    let auto_faults = match req.get("auto_faults") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(
+            v.as_bool()
+                .ok_or_else(|| ApiError::invalid("auto_faults harus boolean"))?,
+        ),
+    };
+    if let Some(enabled) = auto_faults {
+        app.set_auto_faults(enabled);
+    }
     let targets: &[&str] = if partner == "all" {
         &[tourism::SERVICE, health::SERVICE, KOTASIAGA]
     } else {
@@ -970,20 +981,31 @@ async fn mock_partner(
         ?down,
         ?latency_ms,
         ?status_code,
+        ?auto_faults,
         "mock partner input updated"
     );
-    let now = Utc::now();
-    match partner {
-        "all" => {
-            tokio::join!(
-                app.refresh_tourism(now),
-                app.refresh_health(now),
-                app.refresh_risk()
-            );
-        }
-        "tourism" => app.refresh_tourism(now).await,
-        "health" => app.refresh_health(now).await,
-        _ => app.refresh_risk().await,
+    if down.is_some() || latency_ms.is_some() || status_code.is_some() {
+        let now = Utc::now();
+        let target = partner.to_string();
+        let a = app.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let handle = tokio::spawn(async move {
+            match target.as_str() {
+                "all" => {
+                    tokio::join!(
+                        a.refresh_tourism(now),
+                        a.refresh_health(now),
+                        a.refresh_risk()
+                    );
+                }
+                "tourism" => a.refresh_tourism(now).await,
+                "health" => a.refresh_health(now).await,
+                _ => a.refresh_risk().await,
+            }
+            let _ = tx.send(());
+        });
+        app.replace_mock_refresh(Some(handle));
+        let _ = tokio::time::timeout(Duration::from_millis(2500), rx).await;
     }
     Ok(Json(mock_state(&app)).into_response())
 }
@@ -1012,6 +1034,7 @@ async fn mock_scenario(
                 .and_then(Value::as_u64)
                 .unwrap_or(30)
                 .clamp(5, 600);
+            app.replace_mock_refresh(None);
             app.faults.set(up, Duration::from_secs(secs));
             tracing::info!(upstream = up, secs, "mock scenario: upstream_down");
             match up {
@@ -1021,10 +1044,13 @@ async fn mock_scenario(
             }
         }
         Some("recover") => {
+            app.replace_mock_refresh(None);
             app.faults.clear();
-            app.refresh_tourism(now).await;
-            app.refresh_health(now).await;
-            app.refresh_risk().await;
+            tokio::join!(
+                app.refresh_tourism(now),
+                app.refresh_health(now),
+                app.refresh_risk()
+            );
         }
         _ => return Err(ApiError::invalid("name harus upstream_down atau recover")),
     }
@@ -1077,7 +1103,7 @@ async fn mock_panel_css() -> impl IntoResponse {
 }
 
 async fn redirect_demo() -> Response {
-    axum::response::Redirect::permanent("/_demo/").into_response()
+    axum::response::Redirect::temporary("/_demo/").into_response()
 }
 
 pub fn router(app: Shared) -> Router {

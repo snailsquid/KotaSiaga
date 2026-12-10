@@ -70,6 +70,13 @@ impl Faults {
         entry.down_until = Some(Instant::now() + for_);
     }
 
+    pub fn set_at_least(&self, upstream: &str, for_: Duration) {
+        let target = Instant::now() + for_;
+        let mut m = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = m.entry(upstream.to_string()).or_default();
+        entry.down_until = Some(entry.down_until.map_or(target, |cur| cur.max(target)));
+    }
+
     pub fn set_partner(
         &self,
         upstream: &str,
@@ -172,7 +179,7 @@ pub fn log_call(
     tracing::info!(target: "outbound", service, method, path, status, ms, attempt, mode);
 }
 
-fn jitter() -> Duration {
+pub fn jitter() -> Duration {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.subsec_nanos())
@@ -275,28 +282,34 @@ impl Client {
     ) -> Result<Resp, FetchError> {
         let path = log_path(url);
         let delay = faults.latency_ms(service);
-        if delay > 0 {
-            tokio::time::sleep(Duration::from_millis(delay)).await;
-        }
+        let timeout_ms = self.timeout.as_millis() as u64;
         if faults.is_down(service) {
+            let slept = delay.min(timeout_ms);
+            if slept > 0 {
+                tokio::time::sleep(Duration::from_millis(slept)).await;
+            }
             log_call(
                 service,
                 method.as_str(),
                 &path,
                 "simulated_down",
-                delay,
+                slept,
                 1,
                 "mock",
             );
             return Err(FetchError::Network("simulated outage (mock fault)".into()));
         }
         if let Some(code) = faults.status_code(service) {
+            let slept = delay.min(timeout_ms);
+            if slept > 0 {
+                tokio::time::sleep(Duration::from_millis(slept)).await;
+            }
             log_call(
                 service,
                 method.as_str(),
                 &path,
                 &code.to_string(),
-                delay,
+                slept,
                 1,
                 "mock",
             );
@@ -314,7 +327,19 @@ impl Client {
         let mut attempt = 1u8;
         loop {
             let started = Instant::now();
-            let res = self.once(&method, url, headers, body).await;
+            let res = if delay > 0 {
+                match tokio::time::timeout(self.timeout, async {
+                    tokio::time::sleep(Duration::from_millis(delay)).await;
+                    self.once(&method, url, headers, body).await
+                })
+                .await
+                {
+                    Ok(r) => r,
+                    Err(_) => Err(FetchError::Timeout),
+                }
+            } else {
+                self.once(&method, url, headers, body).await
+            };
             let ms = started.elapsed().as_millis() as u64;
             let (status, again) = match &res {
                 Ok(r) => (r.status.to_string(), r.status >= 500),
@@ -525,6 +550,28 @@ mod tests {
         assert!(matches!(r, Err(FetchError::Network(_))));
         f.clear();
         assert!(!f.is_down("tourism"));
+    }
+
+    #[test]
+    fn set_at_least_does_not_shorten_existing_outage() {
+        let f = Faults::default();
+        f.set("tourism", Duration::from_secs(3600));
+        let before =
+            f.0.lock()
+                .unwrap()
+                .get("tourism")
+                .and_then(|e| e.down_until)
+                .unwrap();
+        f.set_at_least("tourism", Duration::from_secs(20));
+        let after =
+            f.0.lock()
+                .unwrap()
+                .get("tourism")
+                .and_then(|e| e.down_until)
+                .unwrap();
+        assert_eq!(after, before);
+        f.set_at_least("health", Duration::from_secs(20));
+        assert!(f.is_down("health"));
     }
 
     #[test]

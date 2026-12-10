@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, RwLock};
 use std::time::{Duration, Instant};
 
@@ -8,7 +8,7 @@ use partner_contracts::{Paginator, health, page_query, tourism};
 use serde_json::Value;
 
 use crate::config::{Config, Upstream};
-use crate::upstream::{Client, Faults, log_call};
+use crate::upstream::{Client, Faults, jitter, log_call};
 
 pub const KOTASIAGA: &str = "kotasiaga";
 
@@ -64,6 +64,8 @@ pub struct App {
     pub tokens: Mutex<HashMap<u64, (Instant, Value)>>,
     pub limiter: Mutex<HashMap<String, (u64, u32)>>,
     seq: AtomicU64,
+    auto_faults: AtomicBool,
+    mock_refresh: Mutex<Option<tokio::task::JoinHandle<()>>>,
     visible_events: Mutex<Vec<String>>,
     rng: Mutex<u64>,
 }
@@ -81,10 +83,28 @@ impl App {
             tokens: Mutex::new(HashMap::new()),
             limiter: Mutex::new(HashMap::new()),
             seq: AtomicU64::new(1),
+            auto_faults: AtomicBool::new(true),
+            mock_refresh: Mutex::new(None),
             visible_events: Mutex::new(Vec::new()),
             rng: Mutex::new(cfg.mock_seed | 1),
             cfg,
         }
+    }
+
+    pub fn auto_faults(&self) -> bool {
+        self.auto_faults.load(Ordering::Relaxed)
+    }
+
+    pub fn set_auto_faults(&self, enabled: bool) {
+        self.auto_faults.store(enabled, Ordering::Relaxed);
+    }
+
+    pub fn replace_mock_refresh(&self, next: Option<tokio::task::JoinHandle<()>>) {
+        let mut slot = self.mock_refresh.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(prev) = slot.take() {
+            prev.abort();
+        }
+        *slot = next;
     }
 
     pub fn seq(&self) -> u64 {
@@ -181,19 +201,47 @@ impl App {
                 }
                 _ => {
                     let delay = self.faults.latency_ms(service);
-                    if delay > 0 {
-                        tokio::time::sleep(Duration::from_millis(delay)).await;
-                    }
+                    let timeout_ms = self.cfg.timeout_ms;
                     if self.faults.is_down(service) {
-                        log_call(service, "GET", path, "simulated_down", delay, 1, "mock");
+                        let slept = delay.min(timeout_ms);
+                        if slept > 0 {
+                            tokio::time::sleep(Duration::from_millis(slept)).await;
+                        }
+                        log_call(service, "GET", path, "simulated_down", slept, 1, "mock");
                         return Err((
                             "simulated_down".into(),
                             "simulated outage (mock fault)".into(),
                         ));
                     }
                     if let Some(code) = self.faults.status_code(service) {
-                        log_call(service, "GET", path, &code.to_string(), delay, 1, "mock");
+                        let slept = delay.min(timeout_ms);
+                        if slept > 0 {
+                            tokio::time::sleep(Duration::from_millis(slept)).await;
+                        }
+                        log_call(service, "GET", path, &code.to_string(), slept, 1, "mock");
                         return Err((format!("http_{code}"), format!("HTTP {code} (mock fault)")));
+                    }
+                    if delay >= timeout_ms {
+                        for attempt in 1..=2u8 {
+                            let started = Instant::now();
+                            tokio::time::sleep(Duration::from_millis(timeout_ms)).await;
+                            log_call(
+                                service,
+                                "GET",
+                                path,
+                                "timeout",
+                                started.elapsed().as_millis() as u64,
+                                attempt,
+                                "mock",
+                            );
+                            if attempt == 1 {
+                                tokio::time::sleep(jitter()).await;
+                            }
+                        }
+                        return Err(("timeout".into(), "timeout".into()));
+                    }
+                    if delay > 0 {
+                        tokio::time::sleep(Duration::from_millis(delay)).await;
                     }
                     let started = Instant::now();
                     let v = mock(now, partner_contracts::PAGE_LIMIT, offset);
@@ -278,7 +326,7 @@ impl App {
     }
 
     pub fn maybe_fault(&self) {
-        if !self.cfg.mock_mode || self.rand() % 100 >= 3 {
+        if !self.cfg.mock_mode || !self.auto_faults() || self.rand() % 100 >= 3 {
             return;
         }
         let which = if self.rand().is_multiple_of(2) {
@@ -288,7 +336,7 @@ impl App {
         };
         let secs = 20 + self.rand() % 21;
         tracing::info!(upstream = which, secs, "mock fault: upstream down");
-        self.faults.set(which, Duration::from_secs(secs));
+        self.faults.set_at_least(which, Duration::from_secs(secs));
     }
 
     fn kotasiaga_headers(&self) -> Vec<(&'static str, String)> {

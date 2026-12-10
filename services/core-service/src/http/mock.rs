@@ -159,12 +159,21 @@ pub async fn step(
             "steps harus antara 1 dan 50",
         ));
     }
+    let engine = st.engine.clone();
     let base_now = Utc::now();
-    for i in 0..steps {
-        let now = base_now + Duration::milliseconds(i as i64);
-        st.engine
-            .update_mock(now, |g, w| g.step(w, now))
-            .ok_or_else(not_found)?;
+    let ok = tokio::task::spawn_blocking(move || {
+        for i in 0..steps {
+            let now = base_now + Duration::milliseconds(i as i64);
+            if engine.update_mock(now, |g, w| g.step(w, now)).is_none() {
+                return false;
+            }
+        }
+        true
+    })
+    .await
+    .map_err(|_| ApiError::new(ErrorCode::UpstreamUnavailable, "Simulator step gagal"))?;
+    if !ok {
+        return Err(not_found());
     }
     tracing::info!(steps, "mock simulator stepped");
     envelope(&st)
