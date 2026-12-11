@@ -11,6 +11,22 @@ import type { PlaceRef, SheetEntry } from '../state/types';
 import { DonorRow, Muted, Row, SectionLabel, TourismRow, nearest, statusShort } from './common';
 
 const KIND_ICON: Record<string, string> = { place: 'map-marker-outline', tourism: 'camera-outline', donor: 'water', pin: 'map-marker', me: 'crosshairs-gps', subscription: 'bell-outline' };
+const TOURISM_KEYWORDS = ['wisata', 'jelajahlokal', 'jelajah'] as const;
+const DONOR_KEYWORDS = ['donor', 'darah', 'donorkita'] as const;
+
+function matchesKeyword(tok: string, keywords: readonly string[]): boolean {
+  return tok.length >= 3 && keywords.some((kw) => kw.startsWith(tok));
+}
+
+function matchesPartnerItem(q: string, fields: string[], keywords: readonly string[]): boolean {
+  const parts = fields.map((f) => f.toLowerCase());
+  if (parts.some((p) => p.includes(q))) return true;
+  const compact = q.replace(/\s+/g, '');
+  if (matchesKeyword(compact, keywords)) return true;
+  const tokens = q.split(/\s+/).filter(Boolean);
+  if (tokens.length <= 1 || !tokens.some((tok) => matchesKeyword(tok, keywords))) return false;
+  return tokens.every((tok) => matchesKeyword(tok, keywords) || parts.some((p) => p.includes(tok)));
+}
 
 /** Search lives in the sheet at full height (spec §5.1). Routes start here (spec §12b.3). */
 export function SearchSheet({ query }: { query: string }) {
@@ -129,19 +145,20 @@ export function SearchSheet({ query }: { query: string }) {
 
   const places = ApiService.searchPlaces(q, from);
   const tours = nearest(
-    s.points.monitor.filter((p) => p.name.toLowerCase().includes(q) || tourismCategory(p.category).toLowerCase().includes(q) || 'wisata jelajahlokal'.includes(q)),
+    s.points.monitor.filter((p) => matchesPartnerItem(q, [p.name, tourismCategory(p.category)], TOURISM_KEYWORDS)),
     from,
   );
   const events = nearest(
-    s.points.destination.filter((p) => p.name.toLowerCase().includes(q) || (p.address ?? '').toLowerCase().includes(q) || 'donor darah donorkita'.includes(q)),
+    s.points.destination.filter((p) => matchesPartnerItem(q, [p.name, p.address ?? ''], DONOR_KEYWORDS)),
     from,
   );
-  const nothing = reports.length === 0 && tours.length === 0 && events.length === 0 && places.length === 0;
+  const showReports = !entry.pickFor && reports.length > 0;
+  const nothing = !showReports && tours.length === 0 && events.length === 0 && places.length === 0;
 
   return (
     <>
       {nothing ? <Muted>Tidak ditemukan. Coba kata lain atau tekan lama di peta untuk memilih titik.</Muted> : null}
-      {reports.length && !entry.pickFor ? (
+      {showReports ? (
         <View>
           <SectionLabel>Laporan</SectionLabel>
           {reports.map((r) => (

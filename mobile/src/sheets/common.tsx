@@ -121,7 +121,13 @@ export function TourismRow({ p, from, onPress }: { p: MonitorPoint; from: Point;
       icon="camera-outline"
       title={p.name}
       subtitle={sub}
-      trailing={p.risk_level ? <RiskBadge level={p.risk_level} small /> : undefined}
+      trailing={
+        p.risk_level ? (
+          <View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+            <RiskBadge level={p.risk_level} small />
+          </View>
+        ) : undefined
+      }
       onPress={onPress}
       a11y={`Destinasi wisata ${p.name}, ${sub}${p.risk_level ? `, risiko ${RISK_LABEL[p.risk_level]}` : ''}`}
     />
@@ -135,7 +141,13 @@ export function DonorRow({ p, from, onPress }: { p: DestinationPoint; from: Poin
       icon="water"
       title={p.name}
       subtitle={sub}
-      trailing={p.risk_level ? <RiskBadge level={p.risk_level} small /> : undefined}
+      trailing={
+        p.risk_level ? (
+          <View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+            <RiskBadge level={p.risk_level} small />
+          </View>
+        ) : undefined
+      }
       onPress={onPress}
       a11y={`Kegiatan donor darah ${p.name}, ${sub}${p.risk_level ? `, risiko ${RISK_LABEL[p.risk_level]}` : ''}`}
     />

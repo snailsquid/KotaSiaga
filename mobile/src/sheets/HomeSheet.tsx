@@ -68,8 +68,8 @@ export function HomeSheet() {
     .filter((r) => isActive(r) && matchesFilter(r, s.filters))
     .sort((a, b) => distanceM(s.focus, a) - distanceM(s.focus, b))
     .slice(0, 3);
-  const nearTourism = nearest(s.points.monitor, from, 3);
-  const nearDonor = nearest(s.points.destination, from, 3);
+  const nearTourism = half && !s.data.needsSignIn ? nearest(s.points.monitor, from, 3) : [];
+  const nearDonor = half && !s.data.needsSignIn ? nearest(s.points.destination, from, 3) : [];
 
   if (s.data.needsSignIn) {
     return (
@@ -147,7 +147,7 @@ export function HomeSheet() {
           </View>
           <View>
             <SectionLabel>Destinasi wisata · JelajahLokal</SectionLabel>
-            {!s.data.loaded && nearTourism.length === 0 && !s.points.monitorError ? (
+            {!s.points.monitorMeta && nearTourism.length === 0 && !s.points.monitorError ? (
               <Placeholder rows={2} />
             ) : nearTourism.length === 0 ? (
               <Muted>{s.points.monitorError ? 'Data destinasi wisata belum tersedia.' : 'Belum ada destinasi wisata tercatat.'}</Muted>
@@ -164,7 +164,7 @@ export function HomeSheet() {
           </View>
           <View>
             <SectionLabel>Kegiatan donor · DonorKita</SectionLabel>
-            {!s.data.loaded && nearDonor.length === 0 && !s.points.destinationError ? (
+            {!s.points.destinationMeta && nearDonor.length === 0 && !s.points.destinationError ? (
               <Placeholder rows={2} />
             ) : nearDonor.length === 0 ? (
               <Muted>{s.points.destinationError ? 'Data kegiatan donor belum tersedia.' : 'Belum ada kegiatan donor tercatat.'}</Muted>
