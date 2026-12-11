@@ -1,8 +1,11 @@
 //! Resilient HTTP GET for every adapter: timeout, one retry with jitter, size cap, call log.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
+
+use crate::request_log::RequestLog;
 
 /// Upstream responses larger than this are refused (protects the 256 MB container).
 const MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
@@ -50,6 +53,7 @@ impl FetchError {
 pub struct Upstream {
     client: reqwest::Client,
     timeout: Duration,
+    log: Option<Arc<RequestLog>>,
 }
 
 /// Path part of a URL for the call log (never the query string: it may carry keys).
@@ -81,7 +85,31 @@ impl Upstream {
             .user_agent("kotasiaga-core/0.2 (TST smart city student project)")
             .build()
             .expect("reqwest client");
-        Self { client, timeout }
+        Self {
+            client,
+            timeout,
+            log: None,
+        }
+    }
+
+    pub fn with_log(mut self, log: Arc<RequestLog>) -> Self {
+        self.log = Some(log);
+        self
+    }
+
+    pub fn log_call(
+        &self,
+        service: &str,
+        path: &str,
+        status: &str,
+        ms: u64,
+        attempt: u8,
+        mode: &str,
+    ) {
+        log_call(service, path, status, ms, attempt, mode);
+        if let Some(log) = &self.log {
+            log.record("out", service, "GET", path, status, ms, mode, attempt);
+        }
     }
 
     async fn once(&self, url: &str, headers: &[(&str, &str)]) -> Result<Value, FetchError> {
@@ -133,8 +161,8 @@ impl Upstream {
             let res = self.once(url, headers).await;
             let ms = started.elapsed().as_millis() as u64;
             match &res {
-                Ok(_) => log_call(service, &path, "200", ms, attempt, "live"),
-                Err(e) => log_call(service, &path, &e.log_status(), ms, attempt, "live"),
+                Ok(_) => self.log_call(service, &path, "200", ms, attempt, "live"),
+                Err(e) => self.log_call(service, &path, &e.log_status(), ms, attempt, "live"),
             }
             match res {
                 Err(e) if attempt == 1 && e.retryable() => {

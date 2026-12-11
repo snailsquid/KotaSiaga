@@ -902,6 +902,41 @@ async fn mock_get(State(app): State<Shared>, h: HeaderMap) -> ApiResult {
     Ok(Json(mock_state(&app)).into_response())
 }
 
+async fn mock_requests(
+    State(app): State<Shared>,
+    h: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> ApiResult {
+    admin(&app, &h)?;
+    let since_id = match q.get("since_id") {
+        None => 0u64,
+        Some(s) => s
+            .parse::<u64>()
+            .map_err(|_| ApiError::invalid("since_id harus bilangan bulat >= 0"))?,
+    };
+    let limit = match q.get("limit") {
+        None => 100usize,
+        Some(s) => s
+            .parse::<usize>()
+            .ok()
+            .filter(|n| (1..=200).contains(n))
+            .ok_or_else(|| ApiError::invalid("limit harus 1 sampai 200"))?,
+    };
+    let page = app.requests.list(since_id, limit);
+    let t = app.tourism_feed();
+    let h_feed = app.health_feed();
+    Ok(Json(json!({
+        "data": page,
+        "meta": {
+            "seq": app.seq(),
+            "updated_at": partner_contracts::iso(Utc::now()),
+            "source": "mock",
+            "stale": t.stale || h_feed.stale || app.risk_is_stale(),
+        }
+    }))
+    .into_response())
+}
+
 async fn mock_partner(
     State(app): State<Shared>,
     h: HeaderMap,
@@ -1078,7 +1113,7 @@ async fn mock_panel_index() -> impl IntoResponse {
             ("content-type", "text/html; charset=utf-8"),
             ("cache-control", "no-cache"),
         ],
-        include_str!("../../../tools/mock-panel/index.html"),
+        include_str!("../../../tools/mock-panel/dist/index.html"),
     )
 }
 
@@ -1088,7 +1123,7 @@ async fn mock_panel_js() -> impl IntoResponse {
             ("content-type", "application/javascript; charset=utf-8"),
             ("cache-control", "no-cache"),
         ],
-        include_str!("../../../tools/mock-panel/app.js"),
+        include_str!("../../../tools/mock-panel/dist/app.js"),
     )
 }
 
@@ -1098,7 +1133,7 @@ async fn mock_panel_css() -> impl IntoResponse {
             ("content-type", "text/css; charset=utf-8"),
             ("cache-control", "no-cache"),
         ],
-        include_str!("../../../tools/mock-panel/styles.css"),
+        include_str!("../../../tools/mock-panel/dist/styles.css"),
     )
 }
 
@@ -1134,6 +1169,7 @@ pub fn router(app: Shared) -> Router {
         .route("/auth/me", get(auth_me))
         .route("/_mock/scenario", post(mock_scenario))
         .route("/_mock/state", get(mock_get))
+        .route("/_mock/requests", get(mock_requests))
         .route("/_mock/inputs/partner", post(mock_partner))
         .fallback(not_found);
     let mut root = Router::new()
@@ -1150,9 +1186,83 @@ pub fn router(app: Shared) -> Router {
     }
     root.fallback(not_found)
         .layer(middleware::from_fn_with_state(app.clone(), rate_limit))
+        .layer(middleware::from_fn_with_state(app.clone(), log_request))
         .layer(middleware::from_fn_with_state(app.clone(), optional_cors))
         .layer(axum::extract::DefaultBodyLimit::max(256 * 1024))
         .with_state(app)
+}
+
+fn is_inspector_polling(method: &Method, path: &str) -> bool {
+    (*method == Method::GET && (path == "/api/_mock/requests" || path == "/api/_mock/state"))
+        || path == "/_demo"
+        || path.starts_with("/_demo/")
+        || path == "/mock-panel"
+}
+
+async fn log_request(State(app): State<Shared>, req: Request, next: Next) -> Response {
+    let started = Instant::now();
+    let method = req.method().clone();
+    let path = req.uri().path().to_string();
+    let skip_log = is_inspector_polling(&method, &path);
+    let key_caller = if skip_log {
+        None
+    } else {
+        req.headers()
+            .get("x-api-key")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|k| app.cfg.caller(k))
+            .map(str::to_string)
+    };
+    let bearer_hash = if !skip_log && key_caller.is_none() {
+        req.headers()
+            .get("authorization")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| {
+                v.strip_prefix("Bearer ")
+                    .or_else(|| v.strip_prefix("bearer "))
+            })
+            .map(str::trim)
+            .filter(|t| !t.is_empty() && t.len() < 4096)
+            .map(hash)
+    } else {
+        None
+    };
+    let res = next.run(req).await;
+    if skip_log {
+        return res;
+    }
+    let ms = started.elapsed().as_millis() as u64;
+    let status_u16 = res.status().as_u16();
+    let peer = if let Some(name) = key_caller {
+        name
+    } else if let Some(h) = bearer_hash {
+        let user_id = app
+            .tokens
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&h)
+            .and_then(|(_, data)| data.get("id").and_then(Value::as_str))
+            .map(|id| format!("user:{id}"));
+        match user_id {
+            Some(u) => u,
+            None if status_u16 < 400 => "user".to_string(),
+            None => "anon".to_string(),
+        }
+    } else {
+        "anon".to_string()
+    };
+    let mode = if app.cfg.mock_mode { "mock" } else { "live" };
+    app.requests.record(
+        "in",
+        &peer,
+        method.as_str(),
+        &path,
+        &status_u16.to_string(),
+        ms,
+        mode,
+        1,
+    );
+    res
 }
 
 fn match_cors_origin(configured: &str, req_origin: Option<&str>) -> Option<(String, bool)> {

@@ -1047,3 +1047,303 @@ async fn mock_partner_latency_respects_timeout_and_bounds_handler() {
     assert_eq!(st["data"]["partners"]["tourism"]["stale"], false);
     assert_eq!(st["data"]["partners"]["kotasiaga"]["stale"], false);
 }
+
+#[tokio::test]
+async fn mock_requests_requires_mock_mode_and_admin_auth() {
+    let off = env(&[("MOCK_MODE", "false")], false).await;
+    let (s, b) = call(
+        &off.app,
+        "GET",
+        "/api/_mock/requests",
+        &[("x-api-key", ADMIN)],
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "{b}");
+    assert_eq!(b["error"]["code"], "not_found");
+
+    let on = env(&[("MOCK_MODE", "true")], false).await;
+    assert_eq!(
+        call(&on.app, "GET", "/api/_mock/requests", &[], None)
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        call(
+            &on.app,
+            "GET",
+            "/api/_mock/requests",
+            &[("x-api-key", "bad-key-00000000000")],
+            None,
+        )
+        .await
+        .0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        call(&on.app, "GET", "/api/_mock/requests", &[K], None)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        call(
+            &on.app,
+            "GET",
+            "/api/_mock/requests?limit=999",
+            &[("x-api-key", ADMIN)],
+            None,
+        )
+        .await
+        .0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+}
+
+#[tokio::test]
+async fn mock_requests_captures_in_and_out_without_leaking_secrets_and_evicts() {
+    let e = env(&[("MOCK_MODE", "true")], true).await;
+
+    // Incoming API-key call with sensitive query string.
+    let (s, _) = call(
+        &e.app,
+        "GET",
+        "/api/monitor-points?token=secret-query-123&limit=5",
+        &[K],
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+
+    // Incoming Bearer JWT call (authenticates via kotasiaga /auth/me).
+    let bearer = format!("Bearer {GOOD_TOKEN}");
+    let (s, _) = call(
+        &e.app,
+        "GET",
+        "/api/weather?lat=-6.9&lon=107.6&api_key=leak-nope",
+        &[("authorization", &bearer)],
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+
+    let (s, body) = call(
+        &e.app,
+        "GET",
+        "/api/_mock/requests?limit=200",
+        &[("x-api-key", ADMIN)],
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    let raw = body.to_string();
+    assert!(!raw.contains("secret-query-123"), "query leaked: {raw}");
+    assert!(!raw.contains("leak-nope"), "query leaked: {raw}");
+    assert!(!raw.contains(APP_KEY), "API key leaked");
+    assert!(!raw.contains(ADMIN), "admin key leaked");
+    assert!(!raw.contains(KS_KEY), "kotasiaga key leaked");
+    assert!(!raw.contains(GOOD_TOKEN), "JWT leaked");
+
+    let items = body["data"]["items"].as_array().unwrap();
+    assert!(
+        items.iter().any(|x| x["direction"] == "out"
+            && x["peer"] == "tourism"
+            && x["service"] == "integration"),
+        "missing outbound tourism: {items:?}"
+    );
+    assert!(
+        items
+            .iter()
+            .any(|x| x["direction"] == "out" && x["peer"] == "health"),
+        "missing outbound health: {items:?}"
+    );
+    assert!(
+        items
+            .iter()
+            .any(|x| x["direction"] == "out" && x["peer"] == "kotasiaga"),
+        "missing outbound kotasiaga: {items:?}"
+    );
+    assert!(
+        items.iter().any(|x| {
+            x["direction"] == "in"
+                && x["peer"] == "demo"
+                && x["path"] == "/api/monitor-points"
+                && x["status"] == "200"
+        }),
+        "missing incoming API-key call: {items:?}"
+    );
+    assert!(
+        items.iter().any(|x| {
+            x["direction"] == "in" && x["peer"] == "user:usr_1" && x["path"] == "/api/weather"
+        }),
+        "missing incoming user call: {items:?}"
+    );
+
+    // since_id + limit filtering.
+    let cursor = body["data"]["latest_id"].as_u64().unwrap();
+    let (s, _) = call(&e.app, "GET", "/api/health", &[], None).await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, next) = call(
+        &e.app,
+        "GET",
+        &format!("/api/_mock/requests?since_id={cursor}&limit=5"),
+        &[("x-api-key", ADMIN)],
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{next}");
+    let next_items = next["data"]["items"].as_array().unwrap();
+    assert!(
+        next_items
+            .iter()
+            .all(|x| x["id"].as_u64().unwrap() > cursor)
+    );
+    assert!(
+        next_items
+            .iter()
+            .any(|x| x["direction"] == "in" && x["peer"] == "anon" && x["path"] == "/api/health"),
+        "missing anon health entry: {next_items:?}"
+    );
+
+    // Eviction above capacity (200).
+    for i in 0..230 {
+        e.app.requests.record(
+            "in",
+            "demo",
+            "GET",
+            &format!("/api/evict/{i}?secret=xyz"),
+            "200",
+            1,
+            "mock",
+            1,
+        );
+    }
+    let (s, full) = call(
+        &e.app,
+        "GET",
+        "/api/_mock/requests?limit=200",
+        &[("x-api-key", ADMIN)],
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let full_items = full["data"]["items"].as_array().unwrap();
+    assert_eq!(full_items.len(), 200);
+    let first_id = full_items.first().unwrap()["id"].as_u64().unwrap();
+    let last_id = full_items.last().unwrap()["id"].as_u64().unwrap();
+    assert_eq!(last_id - first_id + 1, 200);
+    assert!(
+        full_items
+            .iter()
+            .all(|x| !x["path"].as_str().unwrap().contains('?'))
+    );
+}
+
+#[tokio::test]
+async fn mock_requests_excludes_polling_and_demo_assets_from_ring_buffer() {
+    let e = env(
+        &[("MOCK_MODE", "true"), ("MOCK_PANEL_ENABLED", "true")],
+        false,
+    )
+    .await;
+
+    let (s, _) = call(&e.app, "GET", "/api/monitor-points", &[K], None).await;
+    assert_eq!(s, StatusCode::OK);
+
+    let (s, before) = call(
+        &e.app,
+        "GET",
+        "/api/_mock/requests?limit=200",
+        &[("x-api-key", ADMIN)],
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let latest_before = before["data"]["latest_id"].as_u64().unwrap();
+    let count_before = before["data"]["items"].as_array().unwrap().len();
+
+    // Repeated polling of GET /_mock/state, GET /_mock/requests, and /_demo/* static assets.
+    for _ in 0..10 {
+        let (s, _) = call(
+            &e.app,
+            "GET",
+            "/api/_mock/state",
+            &[("x-api-key", ADMIN)],
+            None,
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        let (s, _) = call(
+            &e.app,
+            "GET",
+            "/api/_mock/requests?limit=200",
+            &[("x-api-key", ADMIN)],
+            None,
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+    }
+    for asset in [
+        "/_demo/",
+        "/_demo/app.js",
+        "/_demo/styles.css",
+        "/mock-panel",
+    ] {
+        let res = router(e.app.clone())
+            .oneshot(Request::get(asset).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert!(res.status().is_success() || res.status().is_redirection());
+    }
+
+    let (s, after) = call(
+        &e.app,
+        "GET",
+        "/api/_mock/requests?limit=200",
+        &[("x-api-key", ADMIN)],
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(after["data"]["latest_id"].as_u64().unwrap(), latest_before);
+    assert_eq!(
+        after["data"]["items"].as_array().unwrap().len(),
+        count_before
+    );
+    let items = after["data"]["items"].as_array().unwrap();
+    assert!(items.iter().all(|x| {
+        let p = x["path"].as_str().unwrap();
+        p != "/api/_mock/state"
+            && p != "/api/_mock/requests"
+            && !p.starts_with("/_demo")
+            && p != "/mock-panel"
+    }));
+
+    // Mutating POST /_mock/inputs/partner is still recorded.
+    let (s, _) = call(
+        &e.app,
+        "POST",
+        "/api/_mock/inputs/partner",
+        &[("x-api-key", ADMIN)],
+        Some(json!({"partner": "tourism", "down": false})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, mutated) = call(
+        &e.app,
+        "GET",
+        &format!("/api/_mock/requests?since_id={latest_before}&limit=20"),
+        &[("x-api-key", ADMIN)],
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(
+        mutated["data"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["method"] == "POST" && x["path"] == "/api/_mock/inputs/partner")
+    );
+}

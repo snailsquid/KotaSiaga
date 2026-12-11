@@ -6,3 +6,4 @@
 .DS_Store
 backups/
 .env.integration
+tools/mock-panel/node_modules/

@@ -37,6 +37,7 @@ pub fn router(state: AppState) -> Router {
     let keyed = if state.engine.mock_enabled() {
         let admin = Router::new()
             .route("/_mock/state", get(mock::state))
+            .route("/_mock/requests", get(mock::requests))
             .route("/_mock/scenario", post(mock::scenario))
             .route("/_mock/control", post(mock::control))
             .route("/_mock/step", post(mock::step))
@@ -80,7 +81,10 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .nest("/api", api)
         .fallback(|| async { ApiError::new(ErrorCode::NotFound, "Endpoint tidak ditemukan") })
-        .layer(middleware::from_fn(auth::log_request))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::log_request,
+        ))
         .layer(middleware::from_fn_with_state(state.clone(), optional_cors))
         .with_state(state)
 }
@@ -189,7 +193,8 @@ mod tests {
             crate::store::spawn_writer(db.clone()),
             Utc::now(),
         );
-        let (up, partners, routes) = crate::adapters_for(&config);
+        let requests = std::sync::Arc::new(crate::request_log::RequestLog::new(mock));
+        let (up, partners, routes) = crate::adapters_for(&config, requests.clone());
         partners.refresh_tourism(&up, Utc::now(), false).await;
         partners.refresh_health(&up, Utc::now(), false).await;
         AppState {
@@ -198,6 +203,7 @@ mod tests {
             engine,
             partners,
             routes,
+            requests,
         }
     }
 
@@ -1749,5 +1755,214 @@ mod tests {
         let res = router(disabled).oneshot(no_cors).await.unwrap();
         assert_eq!(res.status(), StatusCode::OK);
         assert!(res.headers().get("access-control-allow-origin").is_none());
+    }
+
+    #[tokio::test]
+    async fn mock_requests_requires_mock_mode_and_admin_auth() {
+        let live = state(false).await;
+        let (s, b) = get_with(&live, "/api/_mock/requests", Some(ADMIN)).await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "{b}");
+        assert_eq!(b["error"]["code"], "not_found");
+
+        let mock = state(true).await;
+        let (s, _) = get_with(&mock, "/api/_mock/requests", None).await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED);
+        let (s, _) = get_with(&mock, "/api/_mock/requests", Some("wrong-key")).await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED);
+        let (s, _) = get(&mock, "/api/_mock/requests").await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "group key is not admin");
+
+        let (s, b) = get_with(&mock, "/api/_mock/requests?limit=999", Some(ADMIN)).await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{b}");
+        let (s, b) = get_with(&mock, "/api/_mock/requests", Some(ADMIN)).await;
+        assert_eq!(s, StatusCode::OK, "{b}");
+        assert!(b["data"]["items"].is_array());
+        assert!(b["data"]["latest_id"].is_u64());
+    }
+
+    #[tokio::test]
+    async fn mock_requests_captures_in_and_out_without_leaking_secrets_and_filters() {
+        let st = state(true).await;
+        // Outbound entries were already captured during state() startup (tourism + health refresh).
+        let (s, _) = get(
+            &st,
+            "/api/risk?lat=-6.9&lon=107.6&api_key=super-secret-query-token",
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+
+        let user_jwt = token("usr_insp");
+        let (s, _) = call(
+            &st,
+            "GET",
+            "/api/weather?lat=-6.9&lon=107.6",
+            None,
+            Some(&user_jwt),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+
+        // Trigger an outbound OSRM mock call too.
+        let route_req = Request::post("/api/routes/safe")
+            .header("x-api-key", KEY)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"origin":{"lat":-6.90,"lon":107.60},"destination":{"lat":-6.91,"lon":107.62}}"#,
+            ))
+            .unwrap();
+        assert_eq!(send(&st, route_req).await.0, StatusCode::OK);
+
+        let (s, body) = get_with(&st, "/api/_mock/requests?limit=200", Some(ADMIN)).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        let items = body["data"]["items"].as_array().unwrap();
+        let raw_json = body.to_string();
+        assert!(
+            !raw_json.contains("super-secret-query-token"),
+            "query string must be stripped: {raw_json}"
+        );
+        assert!(!raw_json.contains(KEY), "API key must never leak");
+        assert!(!raw_json.contains(ADMIN), "Admin key must never leak");
+        assert!(!raw_json.contains(&user_jwt), "JWT must never leak");
+
+        assert!(
+            items.iter().any(|e| e["direction"] == "out"
+                && e["peer"] == "tourism"
+                && e["service"] == "core"),
+            "missing outbound tourism: {items:?}"
+        );
+        assert!(
+            items
+                .iter()
+                .any(|e| e["direction"] == "out" && e["peer"] == "health"),
+            "missing outbound health: {items:?}"
+        );
+        assert!(
+            items
+                .iter()
+                .any(|e| e["direction"] == "out" && e["peer"] == "osrm"),
+            "missing outbound osrm: {items:?}"
+        );
+        assert!(
+            items.iter().any(|e| {
+                e["direction"] == "in"
+                    && e["peer"] == "tourism"
+                    && e["path"] == "/api/risk"
+                    && e["status"] == "200"
+            }),
+            "missing incoming risk: {items:?}"
+        );
+        assert!(
+            items.iter().any(|e| {
+                e["direction"] == "in"
+                    && e["peer"] == "user:usr_insp"
+                    && e["path"] == "/api/weather"
+            }),
+            "missing incoming user call: {items:?}"
+        );
+
+        let cursor = body["data"]["latest_id"].as_u64().unwrap();
+        // Make one more public call and verify since_id + limit filtering.
+        let (s, _) = get_with(&st, "/api/health", None).await;
+        assert_eq!(s, StatusCode::OK);
+        let (s, next) = get_with(
+            &st,
+            &format!("/api/_mock/requests?since_id={cursor}&limit=10"),
+            Some(ADMIN),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{next}");
+        let next_items = next["data"]["items"].as_array().unwrap();
+        assert!(
+            next_items
+                .iter()
+                .all(|e| e["id"].as_u64().unwrap() > cursor)
+        );
+        assert!(
+            next_items.iter().any(|e| e["direction"] == "in"
+                && e["peer"] == "anon"
+                && e["path"] == "/api/health"),
+            "expected anon /api/health after cursor: {next_items:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn mock_requests_ring_buffer_evicts_oldest_over_capacity() {
+        let st = state(true).await;
+        for i in 0..230 {
+            st.requests.record(
+                "in",
+                "tourism",
+                "GET",
+                &format!("/api/test/{i}?secret=abc"),
+                "200",
+                1,
+                "mock",
+                1,
+            );
+        }
+        let (s, body) = get_with(&st, "/api/_mock/requests?limit=200", Some(ADMIN)).await;
+        assert_eq!(s, StatusCode::OK);
+        let items = body["data"]["items"].as_array().unwrap();
+        assert_eq!(items.len(), 200);
+        let first_id = items.first().unwrap()["id"].as_u64().unwrap();
+        let last_id = items.last().unwrap()["id"].as_u64().unwrap();
+        assert_eq!(last_id - first_id + 1, 200);
+        assert!(
+            items
+                .iter()
+                .all(|e| !e["path"].as_str().unwrap().contains('?'))
+        );
+    }
+
+    #[tokio::test]
+    async fn mock_requests_excludes_polling_endpoints_from_ring_buffer() {
+        let st = state(true).await;
+        let (s, _) = get(&st, "/api/risk?lat=-6.9&lon=107.6").await;
+        assert_eq!(s, StatusCode::OK);
+
+        let (s, before) = get_with(&st, "/api/_mock/requests?limit=200", Some(ADMIN)).await;
+        assert_eq!(s, StatusCode::OK);
+        let latest_before = before["data"]["latest_id"].as_u64().unwrap();
+        let count_before = before["data"]["items"].as_array().unwrap().len();
+
+        // Repeated polling of GET /_mock/state and GET /_mock/requests must not pollute or evict.
+        for _ in 0..10 {
+            let (s, _) = get_with(&st, "/api/_mock/state", Some(ADMIN)).await;
+            assert_eq!(s, StatusCode::OK);
+            let (s, _) = get_with(&st, "/api/_mock/requests?limit=200", Some(ADMIN)).await;
+            assert_eq!(s, StatusCode::OK);
+        }
+
+        let (s, after) = get_with(&st, "/api/_mock/requests?limit=200", Some(ADMIN)).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(after["data"]["latest_id"].as_u64().unwrap(), latest_before);
+        assert_eq!(
+            after["data"]["items"].as_array().unwrap().len(),
+            count_before
+        );
+        assert!(
+            after["data"]["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|e| e["path"] != "/api/_mock/state" && e["path"] != "/api/_mock/requests")
+        );
+
+        // Mutating POST /_mock/scenario is still captured.
+        assert_eq!(scenario(&st, "rain_storm").await, StatusCode::ACCEPTED);
+        let (s, mutated) = get_with(
+            &st,
+            &format!("/api/_mock/requests?since_id={latest_before}&limit=20"),
+            Some(ADMIN),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(
+            mutated["data"]["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["method"] == "POST" && e["path"] == "/api/_mock/scenario")
+        );
     }
 }

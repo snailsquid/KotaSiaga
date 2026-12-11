@@ -1,5 +1,6 @@
 mod api;
 mod config;
+mod request_log;
 mod state;
 #[cfg(test)]
 mod tests;
