@@ -52,11 +52,28 @@ jobs:
       - run: npm run typecheck
       - run: npm test -- --ci
 
+  # Off-STB demo mock panel (Vite + React + TypeScript + shadcn/ui).
+  mock-panel:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tools/mock-panel
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: tools/mock-panel/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm run build
+
   # Builds on every push so buildx, the registry cache and the runner are exercised before
   # merge. Only master logs in to GHCR, pushes and writes the cache; other refs build only.
   image:
     if: github.event_name != 'pull_request'
-    needs: test
+    needs: [test, mock-panel]
     runs-on: ubuntu-latest
     env:
       PUBLISH: ${{ github.ref == 'refs/heads/master' }}

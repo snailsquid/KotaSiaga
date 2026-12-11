@@ -14,6 +14,7 @@ mod feed;
 mod http;
 mod mock;
 mod reports;
+mod request_log;
 mod risk;
 mod routing;
 mod rules;
@@ -31,11 +32,13 @@ pub struct AppState {
     pub engine: std::sync::Arc<engine::Engine>,
     pub partners: std::sync::Arc<adapters::partners::Partners>,
     pub routes: std::sync::Arc<adapters::osrm::RouteSource>,
+    pub requests: std::sync::Arc<request_log::RequestLog>,
 }
 
 /// Builds the adapters from config (no network calls here).
 pub fn adapters_for(
     config: &config::Config,
+    requests: std::sync::Arc<request_log::RequestLog>,
 ) -> (
     adapters::http::Upstream,
     std::sync::Arc<adapters::partners::Partners>,
@@ -43,7 +46,7 @@ pub fn adapters_for(
 ) {
     use adapters::partners::{Partner, Partners};
     let u = &config.upstreams;
-    let up = adapters::http::Upstream::new(u.timeout_ms);
+    let up = adapters::http::Upstream::new(u.timeout_ms).with_log(requests);
     let partners = Partners::new(
         Partner {
             base_url: u.tourism_base_url.clone(),
@@ -128,7 +131,8 @@ async fn main() {
         5
     });
     let ticker = spawn_ticker(engine.clone(), tick);
-    let (up, partners, routes) = adapters_for(&config);
+    let requests = std::sync::Arc::new(request_log::RequestLog::new(config.mock.enabled));
+    let (up, partners, routes) = adapters_for(&config, requests.clone());
     if !config.mock.enabled {
         adapters::feeds::spawn_live_inputs(engine.clone(), up.clone(), &config.upstreams);
     }
@@ -157,6 +161,7 @@ async fn main() {
         engine: engine.clone(),
         partners,
         routes,
+        requests,
     };
     let app = http::router(state);
 

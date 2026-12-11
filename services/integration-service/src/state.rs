@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
@@ -8,7 +8,8 @@ use partner_contracts::{Paginator, health, page_query, tourism};
 use serde_json::Value;
 
 use crate::config::{Config, Upstream};
-use crate::upstream::{Client, Faults, jitter, log_call};
+use crate::request_log::RequestLog;
+use crate::upstream::{Client, Faults, jitter};
 
 pub const KOTASIAGA: &str = "kotasiaga";
 
@@ -55,6 +56,7 @@ pub fn point_key(lat: f64, lon: f64) -> PointKey {
 pub struct App {
     pub cfg: Config,
     pub client: Client,
+    pub requests: Arc<RequestLog>,
     pub faults: Faults,
     pub tourism: RwLock<Feed<tourism::Destination>>,
     pub health: RwLock<Feed<health::DonationEvent>>,
@@ -72,8 +74,10 @@ pub struct App {
 
 impl App {
     pub fn new(cfg: Config) -> Self {
+        let requests = Arc::new(RequestLog::new(cfg.mock_mode));
         Self {
-            client: Client::new(cfg.timeout_ms),
+            client: Client::new(cfg.timeout_ms).with_log(requests.clone()),
+            requests,
             faults: Faults::default(),
             tourism: RwLock::new(Feed::new(cfg.tourism.mock)),
             health: RwLock::new(Feed::new(cfg.health.mock)),
@@ -207,7 +211,15 @@ impl App {
                         if slept > 0 {
                             tokio::time::sleep(Duration::from_millis(slept)).await;
                         }
-                        log_call(service, "GET", path, "simulated_down", slept, 1, "mock");
+                        self.client.record_call(
+                            service,
+                            "GET",
+                            path,
+                            "simulated_down",
+                            slept,
+                            1,
+                            "mock",
+                        );
                         return Err((
                             "simulated_down".into(),
                             "simulated outage (mock fault)".into(),
@@ -218,14 +230,22 @@ impl App {
                         if slept > 0 {
                             tokio::time::sleep(Duration::from_millis(slept)).await;
                         }
-                        log_call(service, "GET", path, &code.to_string(), slept, 1, "mock");
+                        self.client.record_call(
+                            service,
+                            "GET",
+                            path,
+                            &code.to_string(),
+                            slept,
+                            1,
+                            "mock",
+                        );
                         return Err((format!("http_{code}"), format!("HTTP {code} (mock fault)")));
                     }
                     if delay >= timeout_ms {
                         for attempt in 1..=2u8 {
                             let started = Instant::now();
                             tokio::time::sleep(Duration::from_millis(timeout_ms)).await;
-                            log_call(
+                            self.client.record_call(
                                 service,
                                 "GET",
                                 path,
@@ -245,7 +265,7 @@ impl App {
                     }
                     let started = Instant::now();
                     let v = mock(now, partner_contracts::PAGE_LIMIT, offset);
-                    log_call(
+                    self.client.record_call(
                         service,
                         "GET",
                         path,

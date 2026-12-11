@@ -10,7 +10,7 @@ use partner_contracts::{Paginator, health, page_query, tourism};
 use serde::Serialize;
 use serde_json::Value;
 
-use super::http::{FetchError, Upstream, log_call};
+use super::http::{FetchError, Upstream};
 use crate::rules::SERVICE_AREA;
 
 pub const TOURISM: &str = tourism::SERVICE;
@@ -172,14 +172,14 @@ async fn fetch(
                 .await?
             }
             _ if down => {
-                log_call(service, &p.path, "simulated_down", 0, 1, "mock");
+                up.log_call(service, &p.path, "simulated_down", 0, 1, "mock");
                 return Err(FetchError::Network("simulated outage (mock fault)".into()));
             }
             _ => {
                 let started = Instant::now();
                 let v = mock(now, partner_contracts::PAGE_LIMIT, offset);
                 let ms = started.elapsed().as_millis() as u64;
-                log_call(service, &p.path, "200", ms, 1, "mock");
+                up.log_call(service, &p.path, "200", ms, 1, "mock");
                 v
             }
         };

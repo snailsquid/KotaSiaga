@@ -119,23 +119,38 @@ impl<S: Send + Sync> FromRequestParts<S> for User {
     }
 }
 
-pub async fn log_request(req: Request, next: Next) -> Response {
+pub async fn log_request(State(state): State<AppState>, req: Request, next: Next) -> Response {
     let started = Instant::now();
     let method = req.method().clone();
     let path = req.uri().path().to_string();
     let res = next.run(req).await;
-    let caller = res
-        .extensions()
-        .get::<Caller>()
-        .map(|c| c.0.clone())
-        .unwrap_or_else(|| "-".into());
+    let ms = started.elapsed().as_millis() as u64;
+    let status_u16 = res.status().as_u16();
+    let caller_opt = res.extensions().get::<Caller>().map(|c| c.0.clone());
+    let caller_log = caller_opt.as_deref().unwrap_or("-");
     tracing::info!(
         target: "access",
         %method,
         path,
-        status = res.status().as_u16(),
-        ms = started.elapsed().as_millis() as u64,
-        caller,
+        status = status_u16,
+        ms,
+        caller = caller_log,
+    );
+    let peer = caller_opt.as_deref().unwrap_or("anon");
+    let mode = if state.engine.mock_enabled() {
+        "mock"
+    } else {
+        "live"
+    };
+    state.requests.record(
+        "in",
+        peer,
+        method.as_str(),
+        &path,
+        &status_u16.to_string(),
+        ms,
+        mode,
+        1,
     );
     res
 }

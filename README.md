@@ -105,7 +105,7 @@ token only, `pub` = none, `admin` = admin key. The full schemas are in [`openapi
 | `GET /subscriptions`, `POST /subscriptions` | jwt | Area subscriptions (max 20 per user, radius 100 to 5000 m) with the area's current risk |
 | `DELETE /subscriptions/{id}` | jwt | Remove one of your subscriptions and its alerts |
 | `GET /alerts?subscription_id&limit&offset` | jwt | Alerts raised when the worst risk level inside one of your areas changes |
-| `GET /_mock/state`, `POST /_mock/scenario` | admin | Demo controls, only with `MOCK_MODE=true` (otherwise `404`) |
+| `GET /_mock/state`, `GET /_mock/requests`, `POST /_mock/scenario` | admin | Demo controls & live traffic ring buffer, only with `MOCK_MODE=true` (otherwise `404`) |
 | `GET /docs/`, `GET /openapi.yaml` | pub | Swagger UI and the raw contract (served by the gateway) |
 
 **Conventions.** JSON with `snake_case` keys and lowercase enum values. Times are ISO 8601 UTC with

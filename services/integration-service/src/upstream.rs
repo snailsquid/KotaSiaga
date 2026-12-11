@@ -1,8 +1,10 @@
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
+
+use crate::request_log::RequestLog;
 
 const MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
 
@@ -195,6 +197,7 @@ fn jitter_from(nanos: u32) -> Duration {
 pub struct Client {
     http: reqwest::Client,
     timeout: Duration,
+    log: Option<Arc<RequestLog>>,
 }
 
 impl Client {
@@ -206,7 +209,33 @@ impl Client {
             .user_agent("kotasiaga-integration/0.1 (TST x PWAM student project)")
             .build()
             .expect("reqwest client");
-        Self { http, timeout }
+        Self {
+            http,
+            timeout,
+            log: None,
+        }
+    }
+
+    pub fn with_log(mut self, log: Arc<RequestLog>) -> Self {
+        self.log = Some(log);
+        self
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_call(
+        &self,
+        service: &str,
+        method: &str,
+        path: &str,
+        status: &str,
+        ms: u64,
+        attempt: u8,
+        mode: &str,
+    ) {
+        log_call(service, method, path, status, ms, attempt, mode);
+        if let Some(log) = &self.log {
+            log.record("out", service, method, path, status, ms, mode, attempt);
+        }
     }
 
     async fn once(
@@ -288,7 +317,7 @@ impl Client {
             if slept > 0 {
                 tokio::time::sleep(Duration::from_millis(slept)).await;
             }
-            log_call(
+            self.record_call(
                 service,
                 method.as_str(),
                 &path,
@@ -304,7 +333,7 @@ impl Client {
             if slept > 0 {
                 tokio::time::sleep(Duration::from_millis(slept)).await;
             }
-            log_call(
+            self.record_call(
                 service,
                 method.as_str(),
                 &path,
@@ -347,7 +376,7 @@ impl Client {
                 Err(FetchError::Network(_)) => ("network_error".into(), true),
                 Err(FetchError::Invalid(_)) => ("invalid".into(), false),
             };
-            log_call(
+            self.record_call(
                 service,
                 method.as_str(),
                 &path,

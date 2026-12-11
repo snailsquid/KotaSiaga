@@ -1,16 +1,18 @@
 //! Demo controls, mounted only when MOCK_MODE=true (otherwise these paths are 404).
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use chrono::{Duration, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::envelope::{Envelope, Meta};
 use super::error::{ApiError, ErrorCode};
+use super::params;
 use crate::AppState;
 use crate::mock::{DisasterInputKind, MockState, SCENARIOS};
 use crate::reports::{Category, Report, ReportStatus};
+use crate::request_log::RequestsPage;
 use crate::risk::grid::CellId;
 use crate::risk::inputs::Storm;
 use crate::verification::{Vote, VoteError};
@@ -45,6 +47,22 @@ fn envelope(st: &AppState) -> Result<Json<Envelope<MockState>>, ApiError> {
 
 pub async fn state(State(st): State<AppState>) -> Result<Json<Envelope<MockState>>, ApiError> {
     envelope(&st)
+}
+
+pub async fn requests(
+    State(st): State<AppState>,
+    Query(q): Query<params::Query>,
+) -> Result<Json<Envelope<RequestsPage>>, ApiError> {
+    if !st.engine.mock_enabled() {
+        return Err(not_found());
+    }
+    let since_id = params::int_opt(&q, "since_id", 0, i64::MAX)?.unwrap_or(0) as u64;
+    let limit = params::int_opt(&q, "limit", 1, 200)?.unwrap_or(100) as usize;
+    let s = st.engine.snapshot();
+    Ok(Json(Envelope {
+        data: st.requests.list(since_id, limit),
+        meta: meta_from(&s),
+    }))
 }
 
 #[derive(Deserialize)]

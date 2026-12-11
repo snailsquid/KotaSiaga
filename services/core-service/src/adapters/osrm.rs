@@ -9,7 +9,7 @@ use std::time::Instant;
 use chrono::{DateTime, Duration, Utc};
 use serde_json::Value;
 
-use super::http::{FetchError, Upstream, log_call};
+use super::http::{FetchError, Upstream};
 use crate::routing::CandidateRoute;
 use crate::rules::MOCK_ROUTE_SPEED_M_S;
 
@@ -136,7 +136,7 @@ impl RouteSource {
         if !self.live {
             let started = Instant::now();
             let routes = mock_candidates(o, d, n);
-            log_call(
+            self.up.log_call(
                 SERVICE,
                 "/route/v1/driving",
                 "200",
