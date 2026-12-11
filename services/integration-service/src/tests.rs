@@ -1239,3 +1239,111 @@ async fn mock_requests_captures_in_and_out_without_leaking_secrets_and_evicts() 
             .all(|x| !x["path"].as_str().unwrap().contains('?'))
     );
 }
+
+#[tokio::test]
+async fn mock_requests_excludes_polling_and_demo_assets_from_ring_buffer() {
+    let e = env(
+        &[("MOCK_MODE", "true"), ("MOCK_PANEL_ENABLED", "true")],
+        false,
+    )
+    .await;
+
+    let (s, _) = call(&e.app, "GET", "/api/monitor-points", &[K], None).await;
+    assert_eq!(s, StatusCode::OK);
+
+    let (s, before) = call(
+        &e.app,
+        "GET",
+        "/api/_mock/requests?limit=200",
+        &[("x-api-key", ADMIN)],
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let latest_before = before["data"]["latest_id"].as_u64().unwrap();
+    let count_before = before["data"]["items"].as_array().unwrap().len();
+
+    // Repeated polling of GET /_mock/state, GET /_mock/requests, and /_demo/* static assets.
+    for _ in 0..10 {
+        let (s, _) = call(
+            &e.app,
+            "GET",
+            "/api/_mock/state",
+            &[("x-api-key", ADMIN)],
+            None,
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        let (s, _) = call(
+            &e.app,
+            "GET",
+            "/api/_mock/requests?limit=200",
+            &[("x-api-key", ADMIN)],
+            None,
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+    }
+    for asset in [
+        "/_demo/",
+        "/_demo/app.js",
+        "/_demo/styles.css",
+        "/mock-panel",
+    ] {
+        let res = router(e.app.clone())
+            .oneshot(Request::get(asset).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert!(res.status().is_success() || res.status().is_redirection());
+    }
+
+    let (s, after) = call(
+        &e.app,
+        "GET",
+        "/api/_mock/requests?limit=200",
+        &[("x-api-key", ADMIN)],
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(after["data"]["latest_id"].as_u64().unwrap(), latest_before);
+    assert_eq!(
+        after["data"]["items"].as_array().unwrap().len(),
+        count_before
+    );
+    let items = after["data"]["items"].as_array().unwrap();
+    assert!(items.iter().all(|x| {
+        let p = x["path"].as_str().unwrap();
+        p != "/api/_mock/state"
+            && p != "/api/_mock/requests"
+            && !p.starts_with("/_demo")
+            && p != "/mock-panel"
+    }));
+
+    // Mutating POST /_mock/inputs/partner is still recorded.
+    let (s, _) = call(
+        &e.app,
+        "POST",
+        "/api/_mock/inputs/partner",
+        &[("x-api-key", ADMIN)],
+        Some(json!({"partner": "tourism", "down": false})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, mutated) = call(
+        &e.app,
+        "GET",
+        &format!("/api/_mock/requests?since_id={latest_before}&limit=20"),
+        &[("x-api-key", ADMIN)],
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(
+        mutated["data"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["method"] == "POST" && x["path"] == "/api/_mock/inputs/partner")
+    );
+}

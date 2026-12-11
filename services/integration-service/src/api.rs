@@ -1192,17 +1192,28 @@ pub fn router(app: Shared) -> Router {
         .with_state(app)
 }
 
+fn is_inspector_polling(method: &Method, path: &str) -> bool {
+    (*method == Method::GET && (path == "/api/_mock/requests" || path == "/api/_mock/state"))
+        || path == "/_demo"
+        || path.starts_with("/_demo/")
+        || path == "/mock-panel"
+}
+
 async fn log_request(State(app): State<Shared>, req: Request, next: Next) -> Response {
     let started = Instant::now();
     let method = req.method().clone();
     let path = req.uri().path().to_string();
-    let key_caller = req
-        .headers()
-        .get("x-api-key")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|k| app.cfg.caller(k))
-        .map(str::to_string);
-    let bearer_hash = if key_caller.is_none() {
+    let skip_log = is_inspector_polling(&method, &path);
+    let key_caller = if skip_log {
+        None
+    } else {
+        req.headers()
+            .get("x-api-key")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|k| app.cfg.caller(k))
+            .map(str::to_string)
+    };
+    let bearer_hash = if !skip_log && key_caller.is_none() {
         req.headers()
             .get("authorization")
             .and_then(|v| v.to_str().ok())
@@ -1217,6 +1228,9 @@ async fn log_request(State(app): State<Shared>, req: Request, next: Next) -> Res
         None
     };
     let res = next.run(req).await;
+    if skip_log {
+        return res;
+    }
     let ms = started.elapsed().as_millis() as u64;
     let status_u16 = res.status().as_u16();
     let peer = if let Some(name) = key_caller {

@@ -1913,4 +1913,56 @@ mod tests {
                 .all(|e| !e["path"].as_str().unwrap().contains('?'))
         );
     }
+
+    #[tokio::test]
+    async fn mock_requests_excludes_polling_endpoints_from_ring_buffer() {
+        let st = state(true).await;
+        let (s, _) = get(&st, "/api/risk?lat=-6.9&lon=107.6").await;
+        assert_eq!(s, StatusCode::OK);
+
+        let (s, before) = get_with(&st, "/api/_mock/requests?limit=200", Some(ADMIN)).await;
+        assert_eq!(s, StatusCode::OK);
+        let latest_before = before["data"]["latest_id"].as_u64().unwrap();
+        let count_before = before["data"]["items"].as_array().unwrap().len();
+
+        // Repeated polling of GET /_mock/state and GET /_mock/requests must not pollute or evict.
+        for _ in 0..10 {
+            let (s, _) = get_with(&st, "/api/_mock/state", Some(ADMIN)).await;
+            assert_eq!(s, StatusCode::OK);
+            let (s, _) = get_with(&st, "/api/_mock/requests?limit=200", Some(ADMIN)).await;
+            assert_eq!(s, StatusCode::OK);
+        }
+
+        let (s, after) = get_with(&st, "/api/_mock/requests?limit=200", Some(ADMIN)).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(after["data"]["latest_id"].as_u64().unwrap(), latest_before);
+        assert_eq!(
+            after["data"]["items"].as_array().unwrap().len(),
+            count_before
+        );
+        assert!(
+            after["data"]["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|e| e["path"] != "/api/_mock/state" && e["path"] != "/api/_mock/requests")
+        );
+
+        // Mutating POST /_mock/scenario is still captured.
+        assert_eq!(scenario(&st, "rain_storm").await, StatusCode::ACCEPTED);
+        let (s, mutated) = get_with(
+            &st,
+            &format!("/api/_mock/requests?since_id={latest_before}&limit=20"),
+            Some(ADMIN),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(
+            mutated["data"]["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["method"] == "POST" && e["path"] == "/api/_mock/scenario")
+        );
+    }
 }

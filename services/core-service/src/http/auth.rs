@@ -119,6 +119,14 @@ impl<S: Send + Sync> FromRequestParts<S> for User {
     }
 }
 
+fn is_inspector_polling(method: &axum::http::Method, path: &str) -> bool {
+    (*method == axum::http::Method::GET
+        && (path == "/api/_mock/requests" || path == "/api/_mock/state"))
+        || path == "/_demo"
+        || path.starts_with("/_demo/")
+        || path == "/mock-panel"
+}
+
 pub async fn log_request(State(state): State<AppState>, req: Request, next: Next) -> Response {
     let started = Instant::now();
     let method = req.method().clone();
@@ -136,21 +144,23 @@ pub async fn log_request(State(state): State<AppState>, req: Request, next: Next
         ms,
         caller = caller_log,
     );
-    let peer = caller_opt.as_deref().unwrap_or("anon");
-    let mode = if state.engine.mock_enabled() {
-        "mock"
-    } else {
-        "live"
-    };
-    state.requests.record(
-        "in",
-        peer,
-        method.as_str(),
-        &path,
-        &status_u16.to_string(),
-        ms,
-        mode,
-        1,
-    );
+    if !is_inspector_polling(&method, &path) {
+        let peer = caller_opt.as_deref().unwrap_or("anon");
+        let mode = if state.engine.mock_enabled() {
+            "mock"
+        } else {
+            "live"
+        };
+        state.requests.record(
+            "in",
+            peer,
+            method.as_str(),
+            &path,
+            &status_u16.to_string(),
+            ms,
+            mode,
+            1,
+        );
+    }
     res
 }

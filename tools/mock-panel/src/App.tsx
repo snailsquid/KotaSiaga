@@ -7,6 +7,7 @@ import { TopologyGraph } from "@/components/TopologyGraph";
 import {
   apiRequest,
   clearSessionKeys,
+  isMockPollingPath,
   loadSessionConfig,
   saveSessionConfig,
 } from "@/lib/api";
@@ -25,6 +26,7 @@ import type {
 } from "@/lib/types";
 
 const MAX_UI_REQUESTS = 400;
+const MAX_MOCK_UI_REQUESTS = 100;
 
 function nowTimeStr(): string {
   return new Date().toLocaleTimeString("en-GB", { hour12: false });
@@ -60,8 +62,6 @@ export default function App() {
   const pollTimerRef = useRef<number | null>(null);
   const coreReqCursorRef = useRef(0);
   const intReqCursorRef = useRef(0);
-  const coreSeqRef = useRef(0);
-  const intSeqRef = useRef(0);
   const lastStatusSeqRef = useRef(-1);
 
   const appendLog = useCallback((level: ActionLogEntry["level"], message: string) => {
@@ -94,14 +94,30 @@ export default function App() {
         added.push({ ...item, uid, seenAtMs: nowMs });
       }
       if (!added.length) return prev;
-      const merged = [...added, ...prev];
-      merged.sort((a, b) => {
+      const byNewest = (a: UnifiedRequestItem, b: UnifiedRequestItem) => {
         const ta = Date.parse(a.at);
         const tb = Date.parse(b.at);
         if (tb !== ta) return tb - ta;
         return b.id - a.id;
-      });
-      return merged.slice(0, MAX_UI_REQUESTS);
+      };
+      const all = [...added, ...prev];
+      const realItems: UnifiedRequestItem[] = [];
+      const mockItems: UnifiedRequestItem[] = [];
+      for (const item of all) {
+        if (isMockPollingPath(item.path)) {
+          mockItems.push(item);
+        } else {
+          realItems.push(item);
+        }
+      }
+      realItems.sort(byNewest);
+      mockItems.sort(byNewest);
+      const kept = [
+        ...realItems.slice(0, MAX_UI_REQUESTS),
+        ...mockItems.slice(0, MAX_MOCK_UI_REQUESTS),
+      ];
+      kept.sort(byNewest);
+      return kept;
     });
   }, []);
 
@@ -154,36 +170,36 @@ export default function App() {
           apiRequest<Envelope<CoreMockState>>(cfg, "core", "GET", "/_mock/state")
             .then(({ json }) => {
               if (gen !== pollGenRef.current) return;
-              const nextSeq = json?.meta?.seq ?? 0;
-              if (nextSeq >= coreSeqRef.current) {
-                coreSeqRef.current = nextSeq;
-                setCoreState(json);
-              }
+              setCoreState(json);
               coreOk = true;
             })
             .catch(() => {})
         );
-        tasks.push(
-          apiRequest<Envelope<MockRequestsData>>(
-            cfg,
-            "core",
-            "GET",
-            `/_mock/requests?since_id=${coreReqCursorRef.current}&limit=100`
-          )
-            .then(({ json }) => {
-              if (!json?.data) return;
-              if (json.data.latest_id < coreReqCursorRef.current) {
-                coreReqCursorRef.current = json.data.latest_id;
-              } else {
-                coreReqCursorRef.current = Math.max(
-                  coreReqCursorRef.current,
-                  json.data.latest_id
-                );
-              }
-              mergeIncomingRequests(json.data.items);
-            })
-            .catch(() => {})
-        );
+        if (!pausedStreamRef.current) {
+          const sentCursor = coreReqCursorRef.current;
+          tasks.push(
+            apiRequest<Envelope<MockRequestsData>>(
+              cfg,
+              "core",
+              "GET",
+              `/_mock/requests?since_id=${sentCursor}&limit=100`
+            )
+              .then(({ json }) => {
+                if (pausedStreamRef.current || !json?.data) return;
+                if (json.data.latest_id < sentCursor) {
+                  // Service restarted and ring-buffer IDs reset; fetch from 0 on next poll.
+                  coreReqCursorRef.current = 0;
+                } else {
+                  coreReqCursorRef.current = Math.max(
+                    coreReqCursorRef.current,
+                    json.data.latest_id
+                  );
+                }
+                mergeIncomingRequests(json.data.items);
+              })
+              .catch(() => {})
+          );
+        }
       }
 
       if (hasInt) {
@@ -196,11 +212,8 @@ export default function App() {
           )
             .then(({ json }) => {
               if (gen !== pollGenRef.current) return;
+              setIntState(json);
               const nextSeq = json?.meta?.seq ?? 0;
-              if (nextSeq >= intSeqRef.current) {
-                intSeqRef.current = nextSeq;
-                setIntState(json);
-              }
               if (nextSeq !== lastStatusSeqRef.current && hasIntUrl) {
                 lastStatusSeqRef.current = nextSeq;
                 void apiRequest<Envelope<IntegrationStatusData>>(
@@ -218,27 +231,31 @@ export default function App() {
             })
             .catch(() => {})
         );
-        tasks.push(
-          apiRequest<Envelope<MockRequestsData>>(
-            cfg,
-            "integration",
-            "GET",
-            `/_mock/requests?since_id=${intReqCursorRef.current}&limit=100`
-          )
-            .then(({ json }) => {
-              if (!json?.data) return;
-              if (json.data.latest_id < intReqCursorRef.current) {
-                intReqCursorRef.current = json.data.latest_id;
-              } else {
-                intReqCursorRef.current = Math.max(
-                  intReqCursorRef.current,
-                  json.data.latest_id
-                );
-              }
-              mergeIncomingRequests(json.data.items);
-            })
-            .catch(() => {})
-        );
+        if (!pausedStreamRef.current) {
+          const sentCursor = intReqCursorRef.current;
+          tasks.push(
+            apiRequest<Envelope<MockRequestsData>>(
+              cfg,
+              "integration",
+              "GET",
+              `/_mock/requests?since_id=${sentCursor}&limit=100`
+            )
+              .then(({ json }) => {
+                if (pausedStreamRef.current || !json?.data) return;
+                if (json.data.latest_id < sentCursor) {
+                  // Service restarted and ring-buffer IDs reset; fetch from 0 on next poll.
+                  intReqCursorRef.current = 0;
+                } else {
+                  intReqCursorRef.current = Math.max(
+                    intReqCursorRef.current,
+                    json.data.latest_id
+                  );
+                }
+                mergeIncomingRequests(json.data.items);
+              })
+              .catch(() => {})
+          );
+        }
       }
 
       await Promise.all(tasks);
@@ -267,8 +284,7 @@ export default function App() {
     stopPolling();
     coreReqCursorRef.current = 0;
     intReqCursorRef.current = 0;
-    coreSeqRef.current = 0;
-    intSeqRef.current = 0;
+    lastStatusSeqRef.current = -1;
     setPolling(true);
     setPopoverOpen(false);
     void pollOnce();
@@ -300,13 +316,11 @@ export default function App() {
   }, []);
 
   const applyCoreEnvelope = useCallback((env: Envelope<CoreMockState>) => {
-    coreSeqRef.current = env.meta?.seq ?? coreSeqRef.current;
     setCoreState(env);
     setCoreConnected(true);
   }, []);
 
   const applyIntEnvelope = useCallback((env: Envelope<IntegrationMockState>) => {
-    intSeqRef.current = env.meta?.seq ?? intSeqRef.current;
     setIntState(env);
     setIntConnected(true);
   }, []);
@@ -567,7 +581,14 @@ export default function App() {
                 pinnedNode={pinnedNode}
                 onClearPin={() => setPinnedNode(null)}
                 pausedStream={pausedStream}
-                onTogglePauseStream={() => setPausedStream((v) => !v)}
+                onTogglePauseStream={() => {
+                  const next = !pausedStreamRef.current;
+                  pausedStreamRef.current = next;
+                  setPausedStream(next);
+                  if (!next && polling) {
+                    void pollOnce();
+                  }
+                }}
                 onClearStream={() => setRequests([])}
               />
             </div>
