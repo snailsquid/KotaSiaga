@@ -63,11 +63,11 @@ export function RequestInspector({
   }, [requests, hideMockPolling, dirFilter, errorsOnly, activeNode]);
 
   return (
-    <section className="flex flex-col min-h-0 h-full rounded-lg border border-slate-800/90 bg-slate-900/75 overflow-hidden">
+    <section className="flex flex-col min-h-0 h-full rounded-lg border border-border bg-card overflow-hidden">
       {/* Header & Filter Bar */}
-      <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/90 bg-slate-950/60 px-3 py-2">
+      <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-border bg-background/60 px-3 py-2">
         <div className="flex items-center gap-2 min-w-0">
-          <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-200">
+          <h2 className="text-xs font-semibold uppercase tracking-wide text-foreground">
             Live Traffic Inspector
           </h2>
           <Badge variant="neutral" className="font-mono">
@@ -93,7 +93,7 @@ export function RequestInspector({
                 <button
                   type="button"
                   onClick={onClearPin}
-                  className="ml-0.5 rounded-full hover:bg-violet-400/20 p-0.5"
+                  className="ml-0.5 rounded-full hover:bg-black/15 p-0.5"
                   aria-label="Clear pinned topology filter"
                 >
                   <X className="h-2.5 w-2.5" />
@@ -105,7 +105,7 @@ export function RequestInspector({
 
         {/* Quick filters */}
         <div className="flex flex-wrap items-center gap-1">
-          <div className="inline-flex rounded-md border border-slate-800 bg-slate-950 p-0.5">
+          <div className="inline-flex rounded-md border border-border bg-background p-0.5">
             {(["all", "in", "out"] as const).map((d) => (
               <button
                 key={d}
@@ -114,8 +114,8 @@ export function RequestInspector({
                 className={cn(
                   "rounded px-2 py-0.5 text-[10px] font-medium uppercase transition-colors",
                   dirFilter === d
-                    ? "bg-sky-500/25 text-sky-200"
-                    : "text-slate-400 hover:text-slate-200"
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:text-foreground"
                 )}
               >
                 {d}
@@ -167,7 +167,7 @@ export function RequestInspector({
       </div>
 
       {/* Table Header */}
-      <div className="shrink-0 grid grid-cols-[78px_52px_68px_92px_minmax(0,1fr)_70px_52px_52px] gap-1.5 border-b border-slate-800/80 bg-slate-950/40 px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+      <div className="shrink-0 grid grid-cols-[78px_52px_68px_92px_minmax(0,1fr)_70px_52px_52px] gap-1.5 border-b border-border bg-background/40 px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
         <span>Time</span>
         <span>Dir</span>
         <span>Svc</span>
@@ -181,7 +181,7 @@ export function RequestInspector({
       {/* Request rows */}
       <ScrollArea className="flex-1 min-h-0">
         {filtered.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-10 px-4 text-center text-xs text-slate-500">
+          <div className="flex flex-col items-center justify-center py-10 px-4 text-center text-xs text-muted-foreground">
             <p>
               {requests.length === 0
                 ? "No traffic captured yet. Connect with admin keys or trigger a demo beat."
@@ -191,14 +191,14 @@ export function RequestInspector({
               <button
                 type="button"
                 onClick={() => setHideMockPolling(false)}
-                className="mt-1.5 text-[11px] text-sky-400 hover:underline"
+                className="mt-1.5 text-[11px] text-foreground underline underline-offset-4 hover:opacity-80"
               >
                 Show /_mock/* polling ({requests.length} total)
               </button>
             )}
           </div>
         ) : (
-          <div className="divide-y divide-slate-800/50 font-mono text-[11px]">
+          <div className="divide-y divide-border/60 font-mono text-[11px]">
             {filtered.map((item) => {
               const tone = statusTone(item.status);
               const statusVariant =
@@ -208,22 +208,22 @@ export function RequestInspector({
                 <div
                   key={item.uid}
                   className={cn(
-                    "grid grid-cols-[78px_52px_68px_92px_minmax(0,1fr)_70px_52px_52px] items-center gap-1.5 px-3 py-1 hover:bg-slate-800/40 transition-colors",
-                    tone === "error" && "bg-rose-950/20"
+                    "grid grid-cols-[78px_52px_68px_92px_minmax(0,1fr)_70px_52px_52px] items-center gap-1.5 px-3 py-1 hover:bg-accent/50 transition-colors",
+                    tone === "error" && "bg-red-950/20"
                   )}
                 >
-                  <span className="text-slate-400 tabular-nums">
+                  <span className="text-muted-foreground tabular-nums">
                     {formatTimeMs(item.at)}
                   </span>
 
                   <span>
                     {item.direction === "in" ? (
-                      <span className="inline-flex items-center gap-0.5 text-sky-300 font-semibold">
+                      <span className="inline-flex items-center gap-0.5 text-foreground font-semibold">
                         <ArrowDownLeft className="h-3 w-3" />
                         IN
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-0.5 text-violet-300 font-semibold">
+                      <span className="inline-flex items-center gap-0.5 text-muted-foreground font-semibold">
                         <ArrowUpRight className="h-3 w-3" />
                         OUT
                       </span>
@@ -233,10 +233,10 @@ export function RequestInspector({
                   <span>
                     <span
                       className={cn(
-                        "inline-block rounded px-1.5 py-0.5 text-[10px] font-medium",
+                        "inline-block rounded px-1.5 py-0.5 text-[10px] font-medium border",
                         item.service === "core"
-                          ? "bg-indigo-500/15 text-indigo-300 border border-indigo-500/30"
-                          : "bg-cyan-500/15 text-cyan-300 border border-cyan-500/30"
+                          ? "bg-secondary text-foreground border-border"
+                          : "bg-background text-muted-foreground border-border"
                       )}
                     >
                       {item.service === "integration" ? "int" : "core"}
@@ -244,14 +244,14 @@ export function RequestInspector({
                   </span>
 
                   <span
-                    className="truncate text-slate-200"
+                    className="truncate text-foreground"
                     title={item.peer}
                   >
                     {item.peer}
                   </span>
 
-                  <span className="truncate text-slate-300" title={`${item.method} ${item.path}`}>
-                    <span className="text-slate-500 mr-1.5">{item.method}</span>
+                  <span className="truncate text-foreground/90" title={`${item.method} ${item.path}`}>
+                    <span className="text-muted-foreground mr-1.5">{item.method}</span>
                     <span>{item.path}</span>
                   </span>
 
@@ -263,7 +263,7 @@ export function RequestInspector({
                       {item.status}
                     </Badge>
                     {item.attempt > 1 && (
-                      <span className="text-[9px] text-amber-300">
+                      <span className="text-[9px] text-amber-400">
                         #{item.attempt}
                       </span>
                     )}
@@ -272,7 +272,7 @@ export function RequestInspector({
                   <span
                     className={cn(
                       "text-right tabular-nums",
-                      slow ? "text-amber-300 font-semibold" : "text-slate-400"
+                      slow ? "text-amber-400 font-semibold" : "text-muted-foreground"
                     )}
                   >
                     {item.ms}ms
@@ -282,7 +282,7 @@ export function RequestInspector({
                     <span
                       className={cn(
                         "text-[9px] uppercase tracking-wide",
-                        item.mode === "mock" ? "text-amber-400/90" : "text-emerald-400/90"
+                        item.mode === "mock" ? "text-muted-foreground" : "text-foreground"
                       )}
                     >
                       {item.mode}

@@ -180,15 +180,15 @@ export function InjectorPane({
   }
 
   return (
-    <section className="flex flex-col min-h-0 h-full rounded-lg border border-slate-800/90 bg-slate-900/55 overflow-hidden">
-      <div className="shrink-0 flex items-center justify-between gap-2 border-b border-slate-800/90 bg-slate-950/60 px-3 py-2">
+    <section className="flex flex-col min-h-0 h-full rounded-lg border border-border bg-card overflow-hidden">
+      <div className="shrink-0 flex items-center justify-between gap-2 border-b border-border bg-background/60 px-3 py-2">
         <div className="flex items-center gap-2">
-          <Zap className="h-3.5 w-3.5 text-amber-400" />
-          <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-200">
+          <Zap className="h-3.5 w-3.5 text-muted-foreground" />
+          <h2 className="text-xs font-semibold uppercase tracking-wide text-foreground">
             Input Injectors &amp; Fault Controls
           </h2>
         </div>
-        <span className="text-[10px] text-slate-400">
+        <span className="text-[10px] text-muted-foreground">
           Raw inputs only · Real risk &amp; routing
         </span>
       </div>
@@ -203,10 +203,10 @@ export function InjectorPane({
             {/* 1. Demo Beats & Scenarios */}
             <AccordionItem value="beats">
               <AccordionTrigger>
-                <Zap className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                <Zap className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
                 <span>Demo Beats &amp; Scenarios</span>
                 {coreData?.active_scenario && (
-                  <Badge variant="info" className="ml-1 font-mono text-[10px]">
+                  <Badge variant="neutral" className="ml-1 font-mono text-[10px]">
                     {coreData.active_scenario}
                   </Badge>
                 )}
@@ -222,21 +222,19 @@ export function InjectorPane({
                       className={cn(
                         "group flex flex-col items-start rounded-md border p-2 text-left transition-colors disabled:opacity-45",
                         beat.variant === "danger"
-                          ? "border-rose-500/35 bg-rose-950/25 hover:bg-rose-950/45"
+                          ? "border-red-500/30 bg-background hover:bg-red-950/30"
                           : beat.variant === "recover"
-                            ? "border-emerald-500/35 bg-emerald-950/25 hover:bg-emerald-950/45"
-                            : beat.variant === "reset"
-                              ? "border-amber-500/35 bg-amber-950/20 hover:bg-amber-950/40"
-                              : "border-slate-800 bg-slate-950/70 hover:border-sky-500/50 hover:bg-slate-900"
+                            ? "border-emerald-500/30 bg-background hover:bg-emerald-950/25"
+                            : "border-border bg-background hover:border-foreground/30 hover:bg-accent/60"
                       )}
                     >
-                      <span className="text-[10px] font-mono font-semibold uppercase text-sky-400">
+                      <span className="text-[10px] font-mono font-semibold uppercase text-muted-foreground">
                         {beat.label}
                       </span>
-                      <span className="text-xs font-semibold text-slate-100 leading-tight mt-0.5">
+                      <span className="text-xs font-semibold text-foreground leading-tight mt-0.5">
                         {beat.title}
                       </span>
-                      <span className="text-[10px] text-slate-400 leading-snug mt-0.5">
+                      <span className="text-[10px] text-muted-foreground leading-snug mt-0.5">
                         {beat.subtitle}
                       </span>
                     </button>
@@ -246,7 +244,7 @@ export function InjectorPane({
                 <Separator />
 
                 <div>
-                  <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground mb-1.5">
                     Core Scenario Presets
                   </p>
                   <div className="flex flex-wrap gap-1.5">
@@ -271,7 +269,7 @@ export function InjectorPane({
             {/* 2. Upstream & Partner Faults */}
             <AccordionItem value="faults">
               <AccordionTrigger>
-                <Network className="h-3.5 w-3.5 text-rose-400 shrink-0" />
+                <Network className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
                 <span>Upstream &amp; Partner Faults</span>
                 {(coreDownSet.size > 0 ||
                   (intState?.data?.upstreams_down?.length ?? 0) > 0) && (
@@ -284,13 +282,13 @@ export function InjectorPane({
                 {/* Integration Service Partners */}
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-semibold uppercase tracking-wider text-cyan-300">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                       Integration Service Partners
                     </span>
                     <Button
                       type="button"
                       size="xs"
-                      variant="success"
+                      variant="outline"
                       disabled={busy || !intKeySet}
                       onClick={onRecoverAllPartners}
                     >
@@ -309,11 +307,11 @@ export function InjectorPane({
                       return (
                         <div
                           key={id}
-                          className="rounded-md border border-slate-800 bg-slate-950/70 p-2.5 space-y-2"
+                          className="rounded-md border border-border bg-background p-2.5 space-y-2"
                         >
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex items-center gap-2 min-w-0">
-                              <span className="text-xs font-semibold text-slate-100 truncate">
+                              <span className="text-xs font-semibold text-foreground truncate">
                                 {label}
                               </span>
                               {renderPartnerBadge(p)}
@@ -323,8 +321,8 @@ export function InjectorPane({
                                 </Badge>
                               )}
                             </div>
-                            <label className="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
-                              <span className={isDown ? "text-rose-300 font-semibold" : "text-emerald-300"}>
+                            <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground cursor-pointer">
+                              <span className={isDown ? "text-red-400 font-semibold" : "text-emerald-400"}>
                                 {isDown ? "DOWN" : "UP"}
                               </span>
                               <Switch
@@ -390,8 +388,8 @@ export function InjectorPane({
                                     className={cn(
                                       "rounded border px-1.5 py-0.5 font-mono text-[10px] transition-colors disabled:opacity-45",
                                       p?.latency_ms === ms
-                                        ? "border-sky-500/60 bg-sky-500/20 text-sky-200"
-                                        : "border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200"
+                                        ? "border-primary bg-primary text-primary-foreground"
+                                        : "border-border bg-card text-muted-foreground hover:text-foreground"
                                     )}
                                   >
                                     {ms === 0 ? "0ms" : ms >= 5000 ? "5.5s (TO)" : `${ms}ms`}
@@ -424,7 +422,7 @@ export function InjectorPane({
                                 </SelectContent>
                               </Select>
                               {p?.last_error && (
-                                <p className="text-[10px] font-mono text-rose-300/90 truncate">
+                                <p className="text-[10px] font-mono text-red-400 truncate">
                                   last_error: {p.last_error}
                                 </p>
                               )}
@@ -441,13 +439,13 @@ export function InjectorPane({
                 {/* Core Service Adapters */}
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-semibold uppercase tracking-wider text-indigo-300">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                       Core Service Adapters
                     </span>
                     <Button
                       type="button"
                       size="xs"
-                      variant="success"
+                      variant="outline"
                       disabled={busy || !coreKeySet}
                       onClick={onRecoverAllCoreAdapters}
                     >
@@ -462,13 +460,13 @@ export function InjectorPane({
                       return (
                         <div
                           key={ad.id}
-                          className="flex items-center justify-between rounded-md border border-slate-800 bg-slate-950/70 px-2.5 py-1.5"
+                          className="flex items-center justify-between rounded-md border border-border bg-background px-2.5 py-1.5"
                         >
                           <div className="min-w-0">
-                            <div className="text-xs font-medium text-slate-100 leading-tight">
+                            <div className="text-xs font-medium text-foreground leading-tight">
                               {ad.label}
                             </div>
-                            <div className="text-[10px] text-slate-500">{ad.sub}</div>
+                            <div className="text-[10px] text-muted-foreground">{ad.sub}</div>
                           </div>
                           <div className="flex items-center gap-2">
                             <Badge variant={isDown ? "danger" : "ok"} className="text-[10px]">
@@ -491,32 +489,32 @@ export function InjectorPane({
             {/* 3. Weather Injector */}
             <AccordionItem value="weather">
               <AccordionTrigger>
-                <CloudRain className="h-3.5 w-3.5 text-sky-400 shrink-0" />
+                <CloudRain className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
                 <span>Weather Injector</span>
                 {weather && (
-                  <Badge variant="info" className="ml-1 font-mono text-[10px]">
+                  <Badge variant="neutral" className="ml-1 font-mono text-[10px]">
                     {weather.rain_mm_h.toFixed(1)} mm/h
                   </Badge>
                 )}
               </AccordionTrigger>
               <AccordionContent>
                 {/* Live Weather Readout */}
-                <div className="grid grid-cols-3 gap-2 rounded-md border border-slate-800 bg-slate-950/70 p-2 text-[11px]">
+                <div className="grid grid-cols-3 gap-2 rounded-md border border-border bg-background p-2 text-[11px]">
                   <div>
-                    <div className="text-[10px] text-slate-500">Live Rain</div>
-                    <div className="font-mono font-semibold text-sky-300">
+                    <div className="text-[10px] text-muted-foreground">Live Rain</div>
+                    <div className="font-mono font-semibold text-foreground">
                       {weather ? `${weather.rain_mm_h.toFixed(1)} mm/h` : "—"}
                     </div>
                   </div>
                   <div>
-                    <div className="text-[10px] text-slate-500">Temp Offset</div>
-                    <div className="font-mono font-semibold text-slate-200">
+                    <div className="text-[10px] text-muted-foreground">Temp Offset</div>
+                    <div className="font-mono font-semibold text-foreground">
                       {weather ? `${weather.temperature_offset_c.toFixed(1)} °C` : "—"}
                     </div>
                   </div>
                   <div>
-                    <div className="text-[10px] text-slate-500">Local Storm</div>
-                    <div className="font-mono font-semibold text-amber-300 truncate">
+                    <div className="text-[10px] text-muted-foreground">Local Storm</div>
+                    <div className="font-mono font-semibold text-foreground truncate">
                       {weather?.storm ? `${weather.storm.peak_mm_h} mm/h` : "None"}
                     </div>
                   </div>
@@ -526,7 +524,7 @@ export function InjectorPane({
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
                     <Label>Base Rain Intensity</Label>
-                    <span className="font-mono text-xs font-semibold text-sky-300">
+                    <span className="font-mono text-xs font-semibold text-foreground">
                       {rainMmH.toFixed(1)} mm/h
                     </span>
                   </div>
@@ -552,7 +550,7 @@ export function InjectorPane({
                       onChange={(e) => setTempOffset(e.target.value)}
                     />
                   </div>
-                  <label className="flex items-center justify-between rounded-md border border-slate-800 bg-slate-950/70 px-2.5 h-8 text-xs text-slate-200 cursor-pointer">
+                  <label className="flex items-center justify-between rounded-md border border-border bg-background px-2.5 h-8 text-xs text-foreground cursor-pointer">
                     <span>Include Local Storm</span>
                     <Switch
                       checked={stormEnabled}
@@ -562,7 +560,7 @@ export function InjectorPane({
                 </div>
 
                 {stormEnabled && (
-                  <div className="rounded-md border border-sky-500/25 bg-sky-950/15 p-2.5 space-y-2">
+                  <div className="rounded-md border border-border bg-background/70 p-2.5 space-y-2">
                     <div className="space-y-1">
                       <Label>Bandung Location Preset</Label>
                       <Select
@@ -685,7 +683,7 @@ export function InjectorPane({
             {/* 4. Citizen Reports */}
             <AccordionItem value="reports">
               <AccordionTrigger>
-                <Megaphone className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                <Megaphone className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
                 <span>Citizen Reports</span>
                 <Badge variant="neutral" className="ml-1 font-mono text-[10px]">
                   {injectedReports.length} injected
@@ -802,11 +800,11 @@ export function InjectorPane({
                 <Separator />
 
                 <div className="space-y-1.5">
-                  <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                     Recent Injected Reports
                   </div>
                   {injectedReports.length === 0 ? (
-                    <p className="text-[11px] text-slate-500">
+                    <p className="text-[11px] text-muted-foreground">
                       No injected reports yet.
                     </p>
                   ) : (
@@ -816,14 +814,14 @@ export function InjectorPane({
                         return (
                           <div
                             key={r.id}
-                            className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-800 bg-slate-950/75 px-2.5 py-2"
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-background px-2.5 py-2"
                           >
                             <div className="min-w-0 text-[11px]">
                               <div className="flex items-center gap-1.5 flex-wrap">
-                                <span className="font-mono font-semibold text-slate-100">
+                                <span className="font-mono font-semibold text-foreground">
                                   {r.id}
                                 </span>
-                                <span className="text-slate-300">
+                                <span className="text-muted-foreground">
                                   {r.category} (sev {r.severity})
                                 </span>
                                 <Badge
@@ -838,7 +836,7 @@ export function InjectorPane({
                                   {r.status}
                                 </Badge>
                               </div>
-                              <div className="text-[10px] font-mono text-slate-500 mt-0.5">
+                              <div className="text-[10px] font-mono text-muted-foreground mt-0.5">
                                 confirm:{r.confirm_count} · dispute:{r.dispute_count} · (
                                 {r.lat.toFixed(4)}, {r.lon.toFixed(4)})
                               </div>
@@ -884,7 +882,7 @@ export function InjectorPane({
             {/* 5. Disasters / Hazards */}
             <AccordionItem value="disasters">
               <AccordionTrigger>
-                <Flame className="h-3.5 w-3.5 text-orange-400 shrink-0" />
+                <Flame className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
                 <span>Disasters / Hazards</span>
                 {activeDisasters.length > 0 && (
                   <Badge variant="danger" className="ml-1 font-mono text-[10px]">
@@ -1001,11 +999,11 @@ export function InjectorPane({
                 <Separator />
 
                 <div className="space-y-1.5">
-                  <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                     Active Disaster Signals
                   </div>
                   {activeDisasters.length === 0 ? (
-                    <p className="text-[11px] text-slate-500">
+                    <p className="text-[11px] text-muted-foreground">
                       No active disaster signals.
                     </p>
                   ) : (
@@ -1013,16 +1011,16 @@ export function InjectorPane({
                       {activeDisasters.map((d) => (
                         <div
                           key={d.id}
-                          className="flex items-center justify-between gap-2 rounded-md border border-slate-800 bg-slate-950/75 px-2.5 py-1.5 text-[11px]"
+                          className="flex items-center justify-between gap-2 rounded-md border border-border bg-background px-2.5 py-1.5 text-[11px]"
                         >
                           <div className="min-w-0">
-                            <span className="font-mono font-semibold text-slate-100">
+                            <span className="font-mono font-semibold text-foreground">
                               {d.id}
                             </span>{" "}
                             <Badge variant="danger" className="ml-1 text-[10px]">
                               {d.type}
                             </Badge>
-                            <div className="font-mono text-[10px] text-slate-500 mt-0.5">
+                            <div className="font-mono text-[10px] text-muted-foreground mt-0.5">
                               ({d.lat.toFixed(4)}, {d.lon.toFixed(4)})
                             </div>
                           </div>
@@ -1047,17 +1045,17 @@ export function InjectorPane({
       </ScrollArea>
 
       {/* Compact Action Log Strip */}
-      <div className="shrink-0 border-t border-slate-800/90 bg-slate-950/80 px-3 py-1.5">
+      <div className="shrink-0 border-t border-border bg-background/80 px-3 py-1.5">
         <div className="flex items-center justify-between mb-1">
-          <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-            <Terminal className="h-3 w-3 text-sky-400" />
+          <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+            <Terminal className="h-3 w-3 text-muted-foreground" />
             Action Log ({actionLog.length})
           </span>
           {actionLog.length > 0 && (
             <button
               type="button"
               onClick={onClearActionLog}
-              className="inline-flex items-center gap-1 text-[10px] text-slate-500 hover:text-slate-300"
+              className="inline-flex items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground"
             >
               <Trash2 className="h-2.5 w-2.5" /> Clear
             </button>
@@ -1065,7 +1063,7 @@ export function InjectorPane({
         </div>
         <div className="max-h-20 overflow-y-auto space-y-0.5 font-mono text-[10px]">
           {actionLog.length === 0 ? (
-            <div className="text-slate-600">Ready — no actions run yet.</div>
+            <div className="text-muted-foreground/70">Ready — no actions run yet.</div>
           ) : (
             actionLog.slice(0, 12).map((entry) => (
               <div
@@ -1073,13 +1071,13 @@ export function InjectorPane({
                 className={cn(
                   "truncate",
                   entry.level === "ok"
-                    ? "text-emerald-300"
+                    ? "text-foreground"
                     : entry.level === "err"
-                      ? "text-rose-300"
-                      : "text-slate-400"
+                      ? "text-red-400"
+                      : "text-muted-foreground"
                 )}
               >
-                <span className="text-slate-500">[{entry.ts}]</span> {entry.message}
+                <span className="text-muted-foreground">[{entry.ts}]</span> {entry.message}
               </div>
             ))
           )}

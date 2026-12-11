@@ -146,33 +146,33 @@ const HEALTH_COLORS: Record<
   { stroke: string; dot: string; glow: string; label: string }
 > = {
   up: {
-    stroke: "#10b981",
-    dot: "#34d399",
-    glow: "rgba(16,185,129,0.22)",
+    stroke: "#404040",
+    dot: "#22c55e",
+    glow: "rgba(255,255,255,0.04)",
     label: "UP",
   },
   active: {
-    stroke: "#38bdf8",
-    dot: "#38bdf8",
-    glow: "rgba(56,189,248,0.28)",
+    stroke: "#fafafa",
+    dot: "#fafafa",
+    glow: "rgba(255,255,255,0.16)",
     label: "ACTIVE",
   },
   stale: {
-    stroke: "#f59e0b",
-    dot: "#fbbf24",
-    glow: "rgba(245,158,11,0.24)",
+    stroke: "#d97706",
+    dot: "#f59e0b",
+    glow: "rgba(245,158,11,0.14)",
     label: "STALE",
   },
   down: {
-    stroke: "#f43f5e",
-    dot: "#fb7185",
-    glow: "rgba(244,63,94,0.28)",
+    stroke: "#ef4444",
+    dot: "#ef4444",
+    glow: "rgba(239,68,68,0.18)",
     label: "DOWN",
   },
   idle: {
-    stroke: "#475569",
-    dot: "#64748b",
-    glow: "rgba(71,85,105,0.12)",
+    stroke: "#262626",
+    dot: "#737373",
+    glow: "rgba(255,255,255,0.02)",
     label: "IDLE",
   },
 };
@@ -357,12 +357,12 @@ export function TopologyGraph({
   const focusInfo = focusNode ? nodeInfos[focusNode] : null;
 
   return (
-    <section className="flex flex-col min-h-0 h-full rounded-lg border border-slate-800/90 bg-slate-900/75 overflow-hidden">
+    <section className="flex flex-col min-h-0 h-full rounded-lg border border-border bg-card overflow-hidden">
       {/* Header + Legend */}
-      <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/90 bg-slate-950/60 px-3 py-2">
+      <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-border bg-background/60 px-3 py-2">
         <div className="flex items-center gap-2">
-          <Radio className="h-3.5 w-3.5 text-sky-400" />
-          <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-200">
+          <Radio className="h-3.5 w-3.5 text-muted-foreground" />
+          <h2 className="text-xs font-semibold uppercase tracking-wide text-foreground">
             Integration Status Topology
           </h2>
           {pinnedNode && (
@@ -372,17 +372,17 @@ export function TopologyGraph({
             </Badge>
           )}
         </div>
-        <div className="flex items-center gap-3 text-[10px] text-slate-400">
+        <div className="flex items-center gap-3 text-[10px] text-muted-foreground">
           <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-2 rounded-full bg-emerald-400" /> UP
+            <span className="h-2 w-2 rounded-full bg-emerald-500" /> UP
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-2 rounded-full bg-amber-400" /> STALE/SLOW
+            <span className="h-2 w-2 rounded-full bg-amber-500" /> STALE/SLOW
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-2 rounded-full bg-rose-400" /> DOWN/5XX
+            <span className="h-2 w-2 rounded-full bg-red-500" /> DOWN/5XX
           </span>
-          <span className="hidden sm:inline text-slate-500">
+          <span className="hidden sm:inline text-muted-foreground/75">
             Hover to filter · Click to pin
           </span>
         </div>
@@ -411,7 +411,7 @@ export function TopologyGraph({
               markerHeight="5"
               orient="auto-start-reverse"
             >
-              <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#475569" />
+              <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#525252" />
             </marker>
             <marker
               id="arrow-sky"
@@ -422,7 +422,7 @@ export function TopologyGraph({
               markerHeight="5"
               orient="auto-start-reverse"
             >
-              <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#38bdf8" />
+              <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#fafafa" />
             </marker>
             <marker
               id="arrow-rose"
@@ -433,18 +433,18 @@ export function TopologyGraph({
               markerHeight="5"
               orient="auto-start-reverse"
             >
-              <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#fb7185" />
+              <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#ef4444" />
             </marker>
           </defs>
 
           {/* Subtle lane labels */}
-          <text x="84" y="22" textAnchor="middle" className="fill-slate-500 text-[9px] uppercase tracking-widest">
+          <text x="84" y="22" textAnchor="middle" className="fill-muted-foreground text-[9px] uppercase tracking-widest">
             Caller
           </text>
-          <text x="372" y="14" textAnchor="middle" className="fill-slate-500 text-[9px] uppercase tracking-widest">
+          <text x="372" y="14" textAnchor="middle" className="fill-muted-foreground text-[9px] uppercase tracking-widest">
             Cluster Hubs &amp; Partners
           </text>
-          <text x="698" y="16" textAnchor="middle" className="fill-slate-500 text-[9px] uppercase tracking-widest">
+          <text x="698" y="16" textAnchor="middle" className="fill-muted-foreground text-[9px] uppercase tracking-widest">
             Public APIs
           </text>
 
@@ -457,10 +457,10 @@ export function TopologyGraph({
             const targetHealth = nodeInfos[edge.to].health;
             const stroke =
               act?.hasError || targetHealth === "down"
-                ? "#f43f5e"
+                ? "#ef4444"
                 : incident || act?.recent
-                  ? "#38bdf8"
-                  : "#334155";
+                  ? "#fafafa"
+                  : "#2e2e2e";
             const marker =
               act?.hasError || targetHealth === "down"
                 ? "url(#arrow-rose)"
@@ -474,7 +474,7 @@ export function TopologyGraph({
                   d={edge.d}
                   fill="none"
                   stroke={stroke}
-                  strokeWidth={incident ? 2.4 : act?.recent ? 2 : 1.5}
+                  strokeWidth={incident ? 2.2 : act?.recent ? 1.8 : 1.4}
                   markerEnd={marker}
                   markerStart={edge.bidirectional ? marker : undefined}
                 />
@@ -483,11 +483,11 @@ export function TopologyGraph({
                     <path
                       d={edge.d}
                       fill="none"
-                      stroke={act.hasError ? "#fda4af" : "#7dd3fc"}
-                      strokeWidth={2.2}
+                      stroke={act.hasError ? "#fca5a5" : "#d4d4d4"}
+                      strokeWidth={2}
                       className="edge-active-flow"
                     />
-                    <circle r="3.2" fill={act.hasError ? "#fb7185" : "#38bdf8"}>
+                    <circle r="3" fill={act.hasError ? "#ef4444" : "#fafafa"}>
                       <animateMotion dur="1.3s" repeatCount="indefinite" path={edge.d} />
                     </circle>
                   </>
@@ -535,8 +535,8 @@ export function TopologyGraph({
                     height={n.h + 8}
                     rx={12}
                     fill="none"
-                    stroke={isPinned ? "#a78bfa" : "#38bdf8"}
-                    strokeWidth={1.8}
+                    stroke={isPinned ? "#fafafa" : "#a3a3a3"}
+                    strokeWidth={1.6}
                     strokeDasharray={isPinned ? undefined : "4 3"}
                   />
                 )}
@@ -547,11 +547,11 @@ export function TopologyGraph({
                   y={top}
                   width={n.w}
                   height={n.h}
-                  rx={9}
-                  fill={n.isHub ? "#0f172a" : "#0b1220"}
+                  rx={8}
+                  fill={n.isHub ? "#141414" : "#0a0a0a"}
                   stroke={palette.stroke}
-                  strokeWidth={n.isHub ? 2 : 1.5}
-                  style={{ filter: `drop-shadow(0 0 8px ${palette.glow})` }}
+                  strokeWidth={n.isHub ? 1.8 : 1.4}
+                  style={{ filter: `drop-shadow(0 0 6px ${palette.glow})` }}
                 />
 
                 {/* Status LED */}
@@ -570,7 +570,7 @@ export function TopologyGraph({
                 <text
                   x={left + 23}
                   y={top + 18.5}
-                  className="fill-slate-100 text-[11.5px] font-semibold"
+                  className="fill-foreground text-[11.5px] font-semibold"
                 >
                   {n.title}
                 </text>
@@ -579,7 +579,7 @@ export function TopologyGraph({
                 <text
                   x={left + 12}
                   y={top + 34}
-                  className="fill-slate-400 text-[9.5px]"
+                  className="fill-muted-foreground text-[9.5px]"
                 >
                   {n.subtitle}
                 </text>
@@ -591,16 +591,8 @@ export function TopologyGraph({
                       width="31"
                       height="13"
                       rx="3"
-                      fill={
-                        info.mode === "mock"
-                          ? "rgba(245,158,11,0.18)"
-                          : "rgba(16,185,129,0.18)"
-                      }
-                      stroke={
-                        info.mode === "mock"
-                          ? "rgba(251,191,36,0.45)"
-                          : "rgba(52,211,153,0.45)"
-                      }
+                      fill="#171717"
+                      stroke="#2e2e2e"
                       strokeWidth="0.8"
                     />
                     <text
@@ -609,8 +601,8 @@ export function TopologyGraph({
                       textAnchor="middle"
                       className={
                         info.mode === "mock"
-                          ? "fill-amber-300 text-[7.5px] font-mono font-semibold uppercase"
-                          : "fill-emerald-300 text-[7.5px] font-mono font-semibold uppercase"
+                          ? "fill-muted-foreground text-[7.5px] font-mono font-semibold uppercase"
+                          : "fill-foreground text-[7.5px] font-mono font-semibold uppercase"
                       }
                     >
                       {info.mode}
@@ -623,7 +615,7 @@ export function TopologyGraph({
                     x={left + n.w - 9}
                     y={top + n.h - 9}
                     textAnchor="end"
-                    className="fill-slate-300 text-[9px] font-mono"
+                    className="fill-muted-foreground text-[9px] font-mono"
                   >
                     {info.badgeText}
                   </text>
@@ -635,9 +627,9 @@ export function TopologyGraph({
 
         {/* Rich floating inspector tooltip */}
         {focusNode && focusInfo && (
-          <div className="pointer-events-none absolute bottom-2 left-2 max-w-[280px] rounded-md border border-slate-700/90 bg-slate-950/95 px-2.5 py-2 text-[11px] shadow-xl backdrop-blur">
+          <div className="pointer-events-none absolute bottom-2 left-2 max-w-[280px] rounded-md border border-border bg-popover/95 px-2.5 py-2 text-[11px] shadow-xl backdrop-blur">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-semibold text-slate-100">
+              <span className="font-semibold text-foreground">
                 {NODE_LABELS[focusNode]}
               </span>
               <Badge
@@ -657,7 +649,7 @@ export function TopologyGraph({
                 {HEALTH_COLORS[focusInfo.health].label}
               </Badge>
             </div>
-            <ul className="mt-1 space-y-0.5 text-[10px] text-slate-400">
+            <ul className="mt-1 space-y-0.5 text-[10px] text-muted-foreground">
               {focusInfo.detailLines.map((line, i) => (
                 <li key={i} className="truncate">
                   {line}

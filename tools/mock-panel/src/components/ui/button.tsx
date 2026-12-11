@@ -4,20 +4,20 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const buttonStyles = cva(
-  "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400 disabled:pointer-events-none disabled:opacity-45",
+  "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45",
   {
     variants: {
       variant: {
-        default: "bg-sky-500 text-slate-950 hover:bg-sky-400 shadow-sm",
+        default: "bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm",
         secondary:
-          "bg-slate-800 text-slate-100 hover:bg-slate-700 border border-slate-700/80",
+          "bg-secondary text-secondary-foreground hover:bg-secondary/80 border border-border",
         outline:
-          "border border-slate-700 bg-slate-900/60 text-slate-200 hover:bg-slate-800 hover:text-white",
-        ghost: "text-slate-300 hover:bg-slate-800/80 hover:text-white",
+          "border border-input bg-background text-foreground hover:bg-accent hover:text-accent-foreground",
+        ghost: "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
         destructive:
-          "bg-rose-600/90 text-white hover:bg-rose-500 border border-rose-500/40",
+          "bg-destructive text-destructive-foreground hover:bg-destructive/90 border border-red-500/30",
         success:
-          "bg-emerald-600/90 text-white hover:bg-emerald-500 border border-emerald-500/40",
+          "bg-secondary text-foreground hover:bg-accent border border-emerald-500/40",
       },
       size: {
         default: "h-8 px-3 py-1.5",

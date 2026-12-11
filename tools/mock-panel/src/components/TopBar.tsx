@@ -84,27 +84,27 @@ export function TopBar({
         : "Integration Only";
 
   const dotClass = bothConnected
-    ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]"
+    ? "bg-emerald-500"
     : anyConnected
-      ? "bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.9)]"
+      ? "bg-amber-500"
       : polling
-        ? "bg-sky-400 animate-pulse"
-        : "bg-slate-500";
+        ? "bg-foreground animate-pulse"
+        : "bg-muted-foreground";
 
   return (
-    <header className="shrink-0 border-b border-slate-800/90 bg-slate-950/95 px-3 py-2 backdrop-blur">
+    <header className="shrink-0 border-b border-border bg-background/95 px-3 py-2 backdrop-blur">
       <div className="flex flex-wrap items-center justify-between gap-2">
         {/* Left: Brand + Connection Popover */}
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="flex items-center gap-2">
-            <div className="flex h-7 w-7 items-center justify-center rounded-md border border-sky-500/40 bg-sky-500/15 text-sky-400">
+            <div className="flex h-7 w-7 items-center justify-center rounded-md border border-border bg-secondary text-foreground">
               <Activity className="h-4 w-4" />
             </div>
             <div className="leading-tight">
-              <h1 className="text-xs font-bold tracking-tight text-slate-100">
+              <h1 className="text-xs font-semibold tracking-tight text-foreground">
                 KotaSiaga Ops Console
               </h1>
-              <p className="text-[10px] text-slate-400 hidden sm:block">
+              <p className="text-[10px] text-muted-foreground hidden sm:block">
                 Off-STB Input Controller &amp; Traffic Inspector
               </p>
             </div>
@@ -120,18 +120,18 @@ export function TopBar({
                 className={cn(
                   "flex items-center gap-2 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors",
                   anyConnected
-                    ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20"
-                    : "border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800"
+                    ? "border-border bg-secondary text-foreground hover:bg-accent"
+                    : "border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground"
                 )}
               >
                 <span className={cn("h-2 w-2 rounded-full", dotClass)} />
                 <span>{statusText}</span>
                 {lastPollTime && (
-                  <span className="font-mono text-[10px] text-slate-400 hidden md:inline">
+                  <span className="font-mono text-[10px] text-muted-foreground hidden md:inline">
                     {lastPollTime}
                   </span>
                 )}
-                <KeyRound className="h-3 w-3 text-slate-400" />
+                <KeyRound className="h-3 w-3 text-muted-foreground" />
               </button>
             </PopoverTrigger>
 
@@ -139,12 +139,12 @@ export function TopBar({
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <div>
-                    <h3 className="text-xs font-semibold text-slate-100">
+                    <h3 className="text-xs font-semibold text-foreground">
                       Connection &amp; Auth
                     </h3>
-                    <p className="text-[11px] text-slate-400">
+                    <p className="text-[11px] text-muted-foreground">
                       Admin keys stay in{" "}
-                      <code className="text-sky-300">sessionStorage</code> only.
+                      <code className="text-foreground">sessionStorage</code> only.
                     </p>
                   </div>
                   <div className="flex items-center gap-1">
@@ -202,7 +202,7 @@ export function TopBar({
                   </div>
                   <div className="space-y-1">
                     <Label htmlFor="cfg-core-key">
-                      Core Admin Key (<code className="text-slate-300">X-API-Key</code>)
+                      Core Admin Key (<code className="text-foreground">X-API-Key</code>)
                     </Label>
                     <Input
                       id="cfg-core-key"
@@ -236,7 +236,7 @@ export function TopBar({
                   <div className="space-y-1">
                     <Label htmlFor="cfg-int-key">
                       Integration Admin Key (
-                      <code className="text-slate-300">X-API-Key</code>)
+                      <code className="text-foreground">X-API-Key</code>)
                     </Label>
                     <Input
                       id="cfg-int-key"
@@ -285,7 +285,7 @@ export function TopBar({
                     type="button"
                     size="sm"
                     variant="ghost"
-                    className="ml-auto text-rose-300 hover:text-rose-200"
+                    className="ml-auto text-red-400 hover:text-red-300"
                     onClick={onClearKeys}
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -305,10 +305,10 @@ export function TopBar({
           >
             {!coreData ? "CORE OFF" : paused ? "PAUSED" : "AUTO"}
           </Badge>
-          <span className="rounded border border-slate-800 bg-slate-900 px-2 py-0.5 font-mono text-[11px] text-slate-300">
+          <span className="rounded border border-border bg-secondary/70 px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
             tick: {tickCount ?? "—"}
           </span>
-          <span className="rounded border border-slate-800 bg-slate-900 px-2 py-0.5 font-mono text-[11px] text-slate-300">
+          <span className="rounded border border-border bg-secondary/70 px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
             seq: {seq ?? "—"}
           </span>
 
@@ -352,7 +352,7 @@ export function TopBar({
 
           <Separator orientation="vertical" className="h-5 mx-0.5 hidden md:block" />
 
-          <label className="flex items-center gap-1.5 rounded border border-slate-800 bg-slate-900/70 px-2 py-1 text-[11px] text-slate-300 cursor-pointer">
+          <label className="flex items-center gap-1.5 rounded border border-border bg-card px-2 py-1 text-[11px] text-muted-foreground cursor-pointer">
             <Switch
               checked={Boolean(coreData?.auto_faults)}
               disabled={busy || (!config.coreKey.trim() && !config.intKey.trim())}
@@ -360,7 +360,7 @@ export function TopBar({
             />
             <span>Auto-Faults</span>
           </label>
-          <label className="flex items-center gap-1.5 rounded border border-slate-800 bg-slate-900/70 px-2 py-1 text-[11px] text-slate-300 cursor-pointer">
+          <label className="flex items-center gap-1.5 rounded border border-border bg-card px-2 py-1 text-[11px] text-muted-foreground cursor-pointer">
             <Switch
               checked={Boolean(coreData?.auto_rain)}
               disabled={busy || !config.coreKey.trim()}
@@ -384,11 +384,11 @@ export function TopBar({
       </div>
 
       {!anyConnected && !polling && (
-        <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-amber-300/90">
-          <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+        <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+          <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-foreground" />
           <span>
-            Open <strong>Connection &amp; Auth</strong> to enter your{" "}
-            <code className="text-amber-200">X-API-Key</code> and start live polling.
+            Open <strong className="text-foreground">Connection &amp; Auth</strong> to enter your{" "}
+            <code className="text-foreground">X-API-Key</code> and start live polling.
           </span>
         </div>
       )}

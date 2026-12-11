@@ -19,13 +19,13 @@ export function ScrollArea({
         orientation="vertical"
         className="flex touch-none select-none w-2 p-0.5 transition-colors"
       >
-        <ScrollAreaPrimitive.Thumb className="relative flex-1 rounded-full bg-slate-700/80 hover:bg-slate-600" />
+        <ScrollAreaPrimitive.Thumb className="relative flex-1 rounded-full bg-border hover:bg-neutral-600" />
       </ScrollAreaPrimitive.Scrollbar>
       <ScrollAreaPrimitive.Scrollbar
         orientation="horizontal"
         className="flex touch-none select-none h-2 p-0.5 flex-col transition-colors"
       >
-        <ScrollAreaPrimitive.Thumb className="relative flex-1 rounded-full bg-slate-700/80 hover:bg-slate-600" />
+        <ScrollAreaPrimitive.Thumb className="relative flex-1 rounded-full bg-border hover:bg-neutral-600" />
       </ScrollAreaPrimitive.Scrollbar>
       <ScrollAreaPrimitive.Corner />
     </ScrollAreaPrimitive.Root>

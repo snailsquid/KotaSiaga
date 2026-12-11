@@ -485,7 +485,7 @@ export default function App() {
 
   return (
     <TooltipProvider delayDuration={200}>
-      <div className="flex flex-col h-screen bg-[#070b14] text-slate-100 overflow-hidden">
+      <div className="flex flex-col h-screen bg-background text-foreground overflow-hidden">
         <TopBar
           config={config}
           onConfigChange={updateConfig}
