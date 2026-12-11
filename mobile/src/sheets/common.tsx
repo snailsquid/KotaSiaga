@@ -2,11 +2,14 @@ import React from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { IconButton, Text, useTheme } from 'react-native-paper';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import type { Report } from '../api/types';
+import type { DestinationPoint, MonitorPoint, Point, Report } from '../api/types';
 import { CATEGORIES, CONFIRM_TARGET } from '../domain/categories';
 import { distanceM } from '../domain/geo';
 import { formatDistance } from '../domain/format';
+import { slotsLabel, tourismCategory } from '../domain/partners';
+import { RISK_LABEL } from '../domain/risk';
 import { placeLabel, reportTitle, useStore } from '../state/AppStore';
+import { RiskBadge } from '../components/RiskBadge';
 import type { AppTheme } from '../theme/theme';
 
 /** Expands 40 dp MD3 buttons and 32 dp chips to at least 44 dp touch targets (spec §11). */
@@ -102,6 +105,51 @@ export function ReportRow({ r }: { r: Report }) {
       subtitle={sub}
       onPress={() => s.openReport(r.id)}
       a11y={`${CATEGORIES[r.category].label}: ${reportTitle(r)}. ${sub}`}
+    />
+  );
+}
+
+export function nearest<T extends Point>(items: T[], from: Point, limit?: number): T[] {
+  const sorted = [...items].sort((a, b) => distanceM(from, a) - distanceM(from, b));
+  return limit === undefined ? sorted : sorted.slice(0, limit);
+}
+
+export function TourismRow({ p, from, onPress }: { p: MonitorPoint; from: Point; onPress: () => void }) {
+  const sub = `${tourismCategory(p.category)} · ${formatDistance(distanceM(from, p))}`;
+  return (
+    <Row
+      icon="camera-outline"
+      title={p.name}
+      subtitle={sub}
+      trailing={
+        p.risk_level ? (
+          <View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+            <RiskBadge level={p.risk_level} small />
+          </View>
+        ) : undefined
+      }
+      onPress={onPress}
+      a11y={`Destinasi wisata ${p.name}, ${sub}${p.risk_level ? `, risiko ${RISK_LABEL[p.risk_level]}` : ''}`}
+    />
+  );
+}
+
+export function DonorRow({ p, from, onPress }: { p: DestinationPoint; from: Point; onPress: () => void }) {
+  const sub = [slotsLabel(p), formatDistance(distanceM(from, p))].filter(Boolean).join(' · ');
+  return (
+    <Row
+      icon="water"
+      title={p.name}
+      subtitle={sub}
+      trailing={
+        p.risk_level ? (
+          <View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+            <RiskBadge level={p.risk_level} small />
+          </View>
+        ) : undefined
+      }
+      onPress={onPress}
+      a11y={`Kegiatan donor darah ${p.name}, ${sub}${p.risk_level ? `, risiko ${RISK_LABEL[p.risk_level]}` : ''}`}
     />
   );
 }

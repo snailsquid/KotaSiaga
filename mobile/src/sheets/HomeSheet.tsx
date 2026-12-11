@@ -10,7 +10,7 @@ import { formatDistance, hourLabel } from '../domain/format';
 import { WEATHER, riskHeadline, riskWhy } from '../domain/risk';
 import { canConfirm, isActive, matchesFilter, placeLabel, useStore } from '../state/AppStore';
 import { RiskBadge } from '../components/RiskBadge';
-import { Muted, Placeholder, ReportRow, SectionLabel, styles, useAppTheme, HIT } from './common';
+import { DonorRow, Muted, Placeholder, ReportRow, SectionLabel, TourismRow, nearest, styles, useAppTheme, HIT } from './common';
 
 /** The report nearby that the user can help confirm (spec §12.2). */
 export function useVerifyTarget(): Report | null {
@@ -63,10 +63,13 @@ export function HomeSheet() {
   const cell = st ? s.data.cells.get(st.cell_id) ?? null : null;
   const riskMissing = !st || s.data.statusError;
   const w = st?.weather;
+  const from = s.me ?? s.focus;
   const nearby = s.data.reports
     .filter((r) => isActive(r) && matchesFilter(r, s.filters))
     .sort((a, b) => distanceM(s.focus, a) - distanceM(s.focus, b))
     .slice(0, 3);
+  const nearTourism = half && !s.data.needsSignIn ? nearest(s.points.monitor, from, 3) : [];
+  const nearDonor = half && !s.data.needsSignIn ? nearest(s.points.destination, from, 3) : [];
 
   if (s.data.needsSignIn) {
     return (
@@ -141,6 +144,40 @@ export function HomeSheet() {
                 Lihat semua laporan
               </Button>
             ) : null}
+          </View>
+          <View>
+            <SectionLabel>Destinasi wisata · JelajahLokal</SectionLabel>
+            {!s.points.monitorMeta && nearTourism.length === 0 && !s.points.monitorError ? (
+              <Placeholder rows={2} />
+            ) : nearTourism.length === 0 ? (
+              <Muted>{s.points.monitorError ? 'Data destinasi wisata belum tersedia.' : 'Belum ada destinasi wisata tercatat.'}</Muted>
+            ) : (
+              nearTourism.map((p) => (
+                <TourismRow
+                  key={p.id}
+                  p={p}
+                  from={from}
+                  onPress={() => s.openPlace({ id: p.id, kind: 'tourism', name: p.name, lat: p.lat, lon: p.lon })}
+                />
+              ))
+            )}
+          </View>
+          <View>
+            <SectionLabel>Kegiatan donor · DonorKita</SectionLabel>
+            {!s.points.destinationMeta && nearDonor.length === 0 && !s.points.destinationError ? (
+              <Placeholder rows={2} />
+            ) : nearDonor.length === 0 ? (
+              <Muted>{s.points.destinationError ? 'Data kegiatan donor belum tersedia.' : 'Belum ada kegiatan donor tercatat.'}</Muted>
+            ) : (
+              nearDonor.map((p) => (
+                <DonorRow
+                  key={p.id}
+                  p={p}
+                  from={from}
+                  onPress={() => s.openPlace({ id: p.id, kind: 'donor', name: p.name, address: p.address ?? undefined, lat: p.lat, lon: p.lon })}
+                />
+              ))
+            )}
           </View>
           <Button hitSlop={HIT}
             mode="outlined"
