@@ -259,8 +259,12 @@ pub mod tourism {
 
     pub fn mock_feed(now: DateTime<Utc>, limit: usize, offset: usize) -> Value {
         let window = now.timestamp().div_euclid(30);
-        let hidden = window.rem_euclid(PLACES.len() as i64) as usize;
-        let back = (hidden + PLACES.len() - 1) % PLACES.len();
+        let rotatable: Vec<usize> = (0..PLACES.len())
+            .filter(|&i| PLACES.iter().filter(|p| p.2 == PLACES[i].2).count() > 1)
+            .collect();
+        let pos = window.rem_euclid(rotatable.len() as i64) as usize;
+        let hidden = rotatable[pos];
+        let back = rotatable[(pos + rotatable.len() - 1) % rotatable.len()];
         let day = now
             .date_naive()
             .and_hms_opt(0, 0, 0)
@@ -416,7 +420,7 @@ pub mod health {
         (
             "Donor Darah Komunitas Cimahi",
             "Komunitas Donor Cimahi",
-            Some(1),
+            None,
             "Alun-Alun Cimahi",
             -6.8722,
             107.5425,
@@ -433,8 +437,8 @@ pub mod health {
     ];
 
     pub fn mock_events(now: DateTime<Utc>, limit: usize, offset: usize) -> Value {
-        let next_hour_ts = (now.timestamp().div_euclid(3600) + 1) * 3600;
-        let anchor = DateTime::from_timestamp(next_hour_ts, 0).unwrap_or(now);
+        let cur_hour_ts = now.timestamp().div_euclid(3600) * 3600;
+        let anchor = DateTime::from_timestamp(cur_hour_ts, 0).unwrap_or(now);
         let minute = now.timestamp().div_euclid(60) as u64;
         let mut rows: Vec<(DateTime<Utc>, usize, Value)> = SITES
             .iter()
@@ -581,11 +585,27 @@ mod tests {
         let later =
             tourism::parse(&tourism::mock_feed(now + Duration::seconds(30), 50, 0)).unwrap();
         assert_ne!(d, later, "a different destination is hidden every 30 s");
+        for step in 0..12 {
+            let win = tourism::parse(&tourism::mock_feed(
+                now + Duration::seconds(step * 30),
+                50,
+                0,
+            ))
+            .unwrap();
+            assert_eq!(win.len(), 11);
+            for cat in tourism::CATEGORIES {
+                assert!(
+                    win.iter().any(|p| p.category == cat),
+                    "category {cat} emptied at step {step}"
+                );
+            }
+        }
         let combined: std::collections::HashMap<String, &tourism::Destination> = d
             .iter()
             .chain(later.iter())
             .map(|p| (p.id.clone(), p))
             .collect();
+        assert!(!combined.contains_key("2"));
         for (id, name, cat, lat, lon) in [
             (
                 "1",
@@ -648,7 +668,16 @@ mod tests {
             e.iter()
                 .all(|x| x.slots_free.unwrap() <= x.slots_total.unwrap())
         );
-        assert_eq!(e[0].opens_at, Some(t("2026-11-28T04:00:00Z")));
+        let expected_hours = [5, 4, 5, 3, 4, 3];
+        for (i, ev) in e.iter().enumerate() {
+            let opens = ev.opens_at.unwrap();
+            let closes = ev.closes_at.unwrap();
+            assert_eq!(opens, now + Duration::hours((i / 2) as i64));
+            assert_eq!(closes - opens, Duration::hours(expected_hours[i]));
+        }
+        assert!(e[0].opens_at.unwrap() <= now && now < e[0].closes_at.unwrap());
+        assert!(e[2].opens_at.unwrap() > now);
+        assert_eq!(e[5].facility_id, None);
         assert!(
             e.iter()
                 .any(|x| x.capacity_per_hour == Some(4) && x.slots_total == Some(12))
@@ -657,8 +686,17 @@ mod tests {
             e.iter()
                 .any(|x| x.capacity_per_hour == Some(10) && x.slots_total == Some(50))
         );
-        assert!(e.iter().any(|x| x.needed_blood_types.is_empty()));
-        assert!(e.iter().any(|x| !x.needed_blood_types.is_empty()));
+        let at_5m = health::parse(&health::mock_events(now + Duration::minutes(5), 50, 0)).unwrap();
+        let blood = |v: &[health::DonationEvent], id: &str| {
+            v.iter()
+                .find(|x| x.id == id)
+                .unwrap()
+                .needed_blood_types
+                .is_empty()
+        };
+        assert_ne!(blood(&e, "evt_4"), blood(&e, "evt_6"));
+        assert_ne!(blood(&e, "evt_4"), blood(&at_5m, "evt_4"));
+        assert_ne!(blood(&e, "evt_6"), blood(&at_5m, "evt_6"));
         let later = health::parse(&health::mock_events(now + Duration::minutes(3), 50, 0)).unwrap();
         let by_id = |v: &[health::DonationEvent], id: &str| {
             v.iter().find(|x| x.id == id).unwrap().slots_free
@@ -667,7 +705,9 @@ mod tests {
         let night = t("2026-11-28T14:34:00Z");
         let night_events = health::parse(&health::mock_events(night, 50, 0)).unwrap();
         assert_eq!(night_events.len(), 6);
-        assert_eq!(night_events[0].opens_at, Some(t("2026-11-28T15:00:00Z")));
+        assert_eq!(night_events[0].opens_at, Some(t("2026-11-28T14:00:00Z")));
+        assert_eq!(night_events[3].opens_at, Some(t("2026-11-28T15:00:00Z")));
+        assert_eq!(night_events[3].closes_at, Some(t("2026-11-28T18:00:00Z")));
     }
 
     #[test]

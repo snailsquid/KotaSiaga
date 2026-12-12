@@ -32,17 +32,23 @@ export const MOCK_SITES: Site[] = [
   ['Donor Darah Kampus Ganesha', 'Unit Donor Kampus', 1, 'Jl. Ganesha No. 10, Bandung', -6.8915, 107.6107, 5, 10],
   ['Mobil Unit Alun-Alun Bandung', 'UDD PMI Kota Bandung', 1, 'Alun-Alun Bandung', -6.9218, 107.6071, 3, 4],
   ['Donor Darah RS Al Islam', 'RS Al Islam Bandung', 4, 'Jl. Soekarno-Hatta No. 644, Bandung', -6.9378, 107.6667, 4, 8],
-  ['Donor Darah Komunitas Cimahi', 'Komunitas Donor Cimahi', 1, 'Alun-Alun Cimahi', -6.8722, 107.5425, 3, 4],
+  ['Donor Darah Komunitas Cimahi', 'Komunitas Donor Cimahi', null, 'Alun-Alun Cimahi', -6.8722, 107.5425, 3, 4],
 ];
 
 const GROUPS = ['o_positive', 'o_negative', 'a_negative', 'b_negative', 'ab_negative'];
+const ROTATABLE = MOCK_DESTINATIONS.map((_, i) => i).filter(
+  (i) => MOCK_DESTINATIONS.filter((d) => d[2] === MOCK_DESTINATIONS[i][2]).length > 1,
+);
 const iso = (ms: number) => new Date(Math.floor(ms / 1000) * 1000).toISOString().replace('.000Z', 'Z');
 
 export function mockMonitorPoints(now: number) {
   const window = Math.floor(now / 30000);
-  const hidden = window % MOCK_DESTINATIONS.length;
+  const pos = ((window % ROTATABLE.length) + ROTATABLE.length) % ROTATABLE.length;
+  const hidden = ROTATABLE[pos];
+  const back = ROTATABLE[(pos + ROTATABLE.length - 1) % ROTATABLE.length];
   const day = new Date(now);
   day.setUTCHours(0, 0, 0, 0);
+  const windowStart = window * 30000;
   return MOCK_DESTINATIONS.map(([id, name, category, lat, lon], i) => ({ i, id, name, category, lat, lon }))
     .filter((d) => d.i !== hidden)
     .map((d) => ({
@@ -52,13 +58,13 @@ export function mockMonitorPoints(now: number) {
       category: d.category,
       lat: d.lat,
       lon: d.lon,
-      updated_at: iso(day.getTime()),
+      updated_at: iso(d.i === back ? windowStart : day.getTime()),
     }));
 }
 
 export function mockDestinationPoints(now: number) {
   const minute = Math.floor(now / 60000);
-  const anchor = (Math.floor(now / 3600000) + 1) * 3600000;
+  const anchor = Math.floor(now / 3600000) * 3600000;
   return MOCK_SITES.map(([name, organizer, fac, address, lat, lon, hours, cap], i) => {
     const opens = anchor + Math.floor(i / 2) * 3600000;
     const total = hours * cap;
