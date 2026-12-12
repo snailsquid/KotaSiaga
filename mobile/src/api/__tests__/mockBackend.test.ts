@@ -1,5 +1,6 @@
 import { ApiServiceImpl } from '../ApiService';
 import { BOUNDS, MockBackend } from '../mock/MockBackend';
+import { mockDestinationPoints, mockMonitorPoints } from '../mock/partners';
 import { inBbox } from '../../domain/geo';
 import { HttpTransport, MockTransport } from '../transport';
 
@@ -203,4 +204,23 @@ it('mockOsrm is false and setMockOsrm is a safe no-op on HttpTransport', () => {
   expect(httpApi.mockOsrm).toBe(false);
   httpApi.setMockOsrm(true);
   expect(httpApi.mockOsrm).toBe(false);
+});
+
+it('partner mocks mirror live JelajahLokal catalog and DonorKita schedule profile', () => {
+  const t0 = Date.parse('2026-12-12T14:34:00Z');
+  const combined = new Map(
+    [...mockMonitorPoints(t0), ...mockMonitorPoints(t0 + 30000)].map((p) => [p.id, p]),
+  );
+  expect(combined.get('tour_1')).toMatchObject({ name: 'Kampung Adat Cireundeu', category: 'culture_history', lat: -6.9497, lon: 107.5375 });
+  expect(combined.get('tour_4')).toMatchObject({ name: 'Gedung Sate', category: 'culture_history', lat: -6.9025, lon: 107.6188 });
+  expect(combined.get('tour_7')).toMatchObject({ name: 'Jalan Braga', category: 'local_culinary', lat: -6.9175, lon: 107.6091 });
+  expect(combined.get('tour_9')).toMatchObject({ name: 'Taman Vanda dan Taman Balai Kota', category: 'nature', lat: -6.9094, lon: 107.6091 });
+
+  const events = mockDestinationPoints(t0);
+  expect(events).toHaveLength(6);
+  expect(events[0].opens_at).toBe('2026-12-12T15:00:00Z');
+  expect(events.some((e) => e.capacity_per_hour === 4 && e.slots_total === 12)).toBe(true);
+  expect(events.some((e) => e.capacity_per_hour === 10 && e.slots_total === 50)).toBe(true);
+  expect(events.some((e) => e.needed_blood_types.length === 0)).toBe(true);
+  expect(events.some((e) => e.needed_blood_types.length > 0)).toBe(true);
 });
