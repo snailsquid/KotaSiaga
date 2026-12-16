@@ -200,45 +200,71 @@ pub mod tourism {
             .collect())
     }
 
-    const PLACES: [(&str, &str, f64, f64); 12] = [
-        ("Gedung Sate", "culture_history", -6.9025, 107.6188),
-        ("Jalan Braga", "culture_history", -6.9175, 107.6093),
-        ("Museum Geologi", "culture_history", -6.9008, 107.6215),
-        ("Taman Hutan Raya Djuanda", "nature", -6.8566, 107.6326),
-        ("Saung Angklung Udjo", "craft", -6.8975, 107.6556),
+    const PLACES: [(&str, &str, &str, f64, f64); 12] = [
         (
+            "1",
             "Kampung Adat Cireundeu",
             "culture_history",
             -6.9497,
             107.5375,
         ),
-        ("Curug Cimahi", "nature", -6.8110, 107.5560),
-        ("Punclut", "local_culinary", -6.8530, 107.6150),
+        ("3", "Curug Cimahi", "nature", -6.8110, 107.5560),
+        ("4", "Gedung Sate", "culture_history", -6.9025, 107.6188),
         (
+            "5",
+            "Museum Konferensi Asia Afrika",
+            "culture_history",
+            -6.9211,
+            107.6098,
+        ),
+        (
+            "6",
+            "Alun-Alun Bandung dan Masjid Raya",
+            "culture_history",
+            -6.9218,
+            107.6071,
+        ),
+        ("7", "Jalan Braga", "local_culinary", -6.9175, 107.6091),
+        (
+            "8",
+            "Museum Geologi Bandung",
+            "culture_history",
+            -6.9005,
+            107.6215,
+        ),
+        (
+            "9",
+            "Taman Vanda dan Taman Balai Kota",
+            "nature",
+            -6.9094,
+            107.6091,
+        ),
+        ("10", "Saung Angklung Udjo", "craft", -6.8975, 107.6556),
+        (
+            "11",
             "Kampung Kreatif Dago Pojok",
             "tourism_village",
             -6.8775,
             107.6230,
         ),
-        ("Sentra Kaos Suci", "craft", -6.8990, 107.6370),
+        ("12", "Sentra Kaos Suci", "craft", -6.8990, 107.6370),
         (
+            "13",
             "Kampung Wisata Cibunut",
             "tourism_village",
             -6.9135,
             107.6155,
         ),
-        (
-            "Kawasan Kuliner Cibadak",
-            "local_culinary",
-            -6.9200,
-            107.6010,
-        ),
     ];
 
     pub fn mock_feed(now: DateTime<Utc>, limit: usize, offset: usize) -> Value {
         let window = now.timestamp().div_euclid(30);
-        let hidden = window.rem_euclid(PLACES.len() as i64) as usize;
-        let back = (hidden + PLACES.len() - 1) % PLACES.len();
+        let rotatable: Vec<usize> = (0..PLACES.len())
+            .filter(|&i| PLACES.iter().filter(|p| p.2 == PLACES[i].2).count() > 1)
+            .collect();
+        let pos = window.rem_euclid(rotatable.len() as i64) as usize;
+        let hidden = rotatable[pos];
+        let back = rotatable[(pos + rotatable.len() - 1) % rotatable.len()];
         let day = now
             .date_naive()
             .and_hms_opt(0, 0, 0)
@@ -249,9 +275,9 @@ pub mod tourism {
             .iter()
             .enumerate()
             .filter(|(i, _)| *i != hidden)
-            .map(|(i, (name, cat, lat, lon))| {
+            .map(|(i, (id, name, cat, lat, lon))| {
                 let updated = if i == back { window_start } else { day };
-                json!({"id": (i + 1).to_string(), "name": name, "category": cat,
+                json!({"id": id, "name": name, "category": cat,
                        "lat": lat, "lon": lon, "updated_at": iso(updated)})
             })
             .collect();
@@ -337,6 +363,8 @@ pub mod health {
         &'static str,
         f64,
         f64,
+        i64,
+        u32,
     );
     const SITES: [Site; 6] = [
         (
@@ -346,6 +374,8 @@ pub mod health {
             "Jl. Aceh No. 79, Bandung",
             -6.9097,
             107.6175,
+            5,
+            10,
         ),
         (
             "Donor Darah RSUP Dr. Hasan Sadikin",
@@ -354,6 +384,8 @@ pub mod health {
             "Jl. Pasteur No. 38, Bandung",
             -6.8945,
             107.5985,
+            4,
+            8,
         ),
         (
             "Donor Darah Kampus Ganesha",
@@ -362,6 +394,8 @@ pub mod health {
             "Jl. Ganesha No. 10, Bandung",
             -6.8915,
             107.6107,
+            5,
+            10,
         ),
         (
             "Mobil Unit Alun-Alun Bandung",
@@ -370,6 +404,8 @@ pub mod health {
             "Alun-Alun Bandung",
             -6.9218,
             107.6071,
+            3,
+            4,
         ),
         (
             "Donor Darah RS Al Islam",
@@ -378,6 +414,8 @@ pub mod health {
             "Jl. Soekarno-Hatta No. 644, Bandung",
             -6.9378,
             107.6667,
+            4,
+            8,
         ),
         (
             "Donor Darah Komunitas Cimahi",
@@ -386,6 +424,8 @@ pub mod health {
             "Alun-Alun Cimahi",
             -6.8722,
             107.5425,
+            3,
+            4,
         ),
     ];
     const GROUPS: [&str; 5] = [
@@ -397,51 +437,51 @@ pub mod health {
     ];
 
     pub fn mock_events(now: DateTime<Utc>, limit: usize, offset: usize) -> Value {
-        let base = now
-            .date_naive()
-            .and_hms_opt(1, 0, 0)
-            .expect("01:00")
-            .and_utc();
+        let cur_hour_ts = now.timestamp().div_euclid(3600) * 3600;
+        let anchor = DateTime::from_timestamp(cur_hour_ts, 0).unwrap_or(now);
         let minute = now.timestamp().div_euclid(60) as u64;
         let mut rows: Vec<(DateTime<Utc>, usize, Value)> = SITES
             .iter()
             .enumerate()
-            .map(|(i, (name, organizer, fac, address, lat, lon))| {
-                let hours = if i % 2 == 0 { 5 } else { 4 };
-                let cap = 8 + i as u32;
-                let mut opens = base + Duration::minutes(30 * i as i64);
-                while opens + Duration::hours(hours) < now {
-                    opens += Duration::days(1);
-                }
-                let closes = opens + Duration::hours(hours);
-                let total = hours as u64 * cap as u64;
-                let taken = ((minute % 10) * total / 10 + i as u64 * 3) % total;
-                let needed: Vec<&str> = GROUPS
-                    .iter()
-                    .enumerate()
-                    .filter(|(k, _)| (minute / 5 + (i + k) as u64).is_multiple_of(3))
-                    .map(|(_, g)| *g)
-                    .collect();
-                let updated = DateTime::from_timestamp((minute * 60) as i64, 0).unwrap_or(now);
-                let v = json!({
-                    "id": format!("evt_{}", i + 1),
-                    "name": name,
-                    "organizer": organizer,
-                    "facility_id": fac.map(|f| format!("fac_{f}")),
-                    "address": address,
-                    "lat": lat,
-                    "lon": lon,
-                    "opens_at": iso(opens),
-                    "closes_at": iso(closes),
-                    "slots_total": total,
-                    "slots_free": total - taken,
-                    "capacity_per_hour": cap,
-                    "status": "scheduled",
-                    "needed_blood_types": needed,
-                    "updated_at": iso(updated),
-                });
-                (opens, i, v)
-            })
+            .map(
+                |(i, (name, organizer, fac, address, lat, lon, hours, cap))| {
+                    let offset_hours = (i / 2) as i64;
+                    let opens = anchor + Duration::hours(offset_hours);
+                    let closes = opens + Duration::hours(*hours);
+                    let total = *hours as u64 * *cap as u64;
+                    let taken = ((minute % 10) * total / 10 + i as u64 * 3) % total;
+                    let needed: Vec<&str> =
+                        if *cap <= 4 && (minute / 5 + (i / 2) as u64).is_multiple_of(2) {
+                            Vec::new()
+                        } else {
+                            GROUPS
+                                .iter()
+                                .enumerate()
+                                .filter(|(k, _)| (minute / 5 + (i + k) as u64).is_multiple_of(3))
+                                .map(|(_, g)| *g)
+                                .collect()
+                        };
+                    let updated = DateTime::from_timestamp((minute * 60) as i64, 0).unwrap_or(now);
+                    let v = json!({
+                        "id": format!("evt_{}", i + 1),
+                        "name": name,
+                        "organizer": organizer,
+                        "facility_id": fac.map(|f| format!("fac_{f}")),
+                        "address": address,
+                        "lat": lat,
+                        "lon": lon,
+                        "opens_at": iso(opens),
+                        "closes_at": iso(closes),
+                        "slots_total": total,
+                        "slots_free": total - taken,
+                        "capacity_per_hour": cap,
+                        "status": "scheduled",
+                        "needed_blood_types": needed,
+                        "updated_at": iso(updated),
+                    });
+                    (opens, i, v)
+                },
+            )
             .collect();
         rows.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
         let rows: Vec<Value> = rows.into_iter().map(|r| r.2).collect();
@@ -545,6 +585,75 @@ mod tests {
         let later =
             tourism::parse(&tourism::mock_feed(now + Duration::seconds(30), 50, 0)).unwrap();
         assert_ne!(d, later, "a different destination is hidden every 30 s");
+        for step in 0..12 {
+            let win = tourism::parse(&tourism::mock_feed(
+                now + Duration::seconds(step * 30),
+                50,
+                0,
+            ))
+            .unwrap();
+            assert_eq!(win.len(), 11);
+            for cat in tourism::CATEGORIES {
+                assert!(
+                    win.iter().any(|p| p.category == cat),
+                    "category {cat} emptied at step {step}"
+                );
+            }
+        }
+        let combined: std::collections::HashMap<String, &tourism::Destination> = d
+            .iter()
+            .chain(later.iter())
+            .map(|p| (p.id.clone(), p))
+            .collect();
+        assert!(!combined.contains_key("2"));
+        for (id, name, cat, lat, lon) in [
+            (
+                "1",
+                "Kampung Adat Cireundeu",
+                "culture_history",
+                -6.9497,
+                107.5375,
+            ),
+            ("3", "Curug Cimahi", "nature", -6.8110, 107.5560),
+            ("4", "Gedung Sate", "culture_history", -6.9025, 107.6188),
+            (
+                "5",
+                "Museum Konferensi Asia Afrika",
+                "culture_history",
+                -6.9211,
+                107.6098,
+            ),
+            (
+                "6",
+                "Alun-Alun Bandung dan Masjid Raya",
+                "culture_history",
+                -6.9218,
+                107.6071,
+            ),
+            ("7", "Jalan Braga", "local_culinary", -6.9175, 107.6091),
+            (
+                "8",
+                "Museum Geologi Bandung",
+                "culture_history",
+                -6.9005,
+                107.6215,
+            ),
+            (
+                "9",
+                "Taman Vanda dan Taman Balai Kota",
+                "nature",
+                -6.9094,
+                107.6091,
+            ),
+        ] {
+            let p = combined
+                .get(id)
+                .unwrap_or_else(|| panic!("missing live id {id}"));
+            assert_eq!(p.name, name);
+            assert_eq!(p.category, cat);
+            assert!((p.lat - lat).abs() < 1e-6);
+            assert!((p.lon - lon).abs() < 1e-6);
+        }
     }
 
     #[test]
@@ -559,18 +668,46 @@ mod tests {
             e.iter()
                 .all(|x| x.slots_free.unwrap() <= x.slots_total.unwrap())
         );
+        let expected_hours = [5, 4, 5, 3, 4, 3];
+        for (i, ev) in e.iter().enumerate() {
+            let opens = ev.opens_at.unwrap();
+            let closes = ev.closes_at.unwrap();
+            assert_eq!(opens, now + Duration::hours((i / 2) as i64));
+            assert_eq!(closes - opens, Duration::hours(expected_hours[i]));
+        }
+        assert!(e[0].opens_at.unwrap() <= now && now < e[0].closes_at.unwrap());
+        assert!(e[2].opens_at.unwrap() > now);
+        assert_eq!(e[5].facility_id, None);
+        assert!(
+            e.iter()
+                .any(|x| x.capacity_per_hour == Some(4) && x.slots_total == Some(12))
+        );
+        assert!(
+            e.iter()
+                .any(|x| x.capacity_per_hour == Some(10) && x.slots_total == Some(50))
+        );
+        let at_5m = health::parse(&health::mock_events(now + Duration::minutes(5), 50, 0)).unwrap();
+        let blood = |v: &[health::DonationEvent], id: &str| {
+            v.iter()
+                .find(|x| x.id == id)
+                .unwrap()
+                .needed_blood_types
+                .is_empty()
+        };
+        assert_ne!(blood(&e, "evt_4"), blood(&e, "evt_6"));
+        assert_ne!(blood(&e, "evt_4"), blood(&at_5m, "evt_4"));
+        assert_ne!(blood(&e, "evt_6"), blood(&at_5m, "evt_6"));
         let later = health::parse(&health::mock_events(now + Duration::minutes(3), 50, 0)).unwrap();
         let by_id = |v: &[health::DonationEvent], id: &str| {
             v.iter().find(|x| x.id == id).unwrap().slots_free
         };
         assert_ne!(by_id(&e, "evt_1"), by_id(&later, "evt_1"));
-        let night = t("2026-11-28T15:00:00Z");
-        assert_eq!(
-            health::parse(&health::mock_events(night, 50, 0))
-                .unwrap()
-                .len(),
-            6
-        );
+        let night = t("2026-11-28T14:34:00Z");
+        let night_events = health::parse(&health::mock_events(night, 50, 0)).unwrap();
+        assert_eq!(night_events.len(), 6);
+        assert_eq!(night_events[0].opens_at, Some(t("2026-11-28T14:00:00Z")));
+        assert_eq!(night_events[3].opens_at, Some(t("2026-11-28T15:00:00Z")));
+        assert_eq!(night_events[3].closes_at, Some(t("2026-11-28T18:00:00Z")));
     }
 
     #[test]

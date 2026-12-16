@@ -1,5 +1,6 @@
 import { ApiServiceImpl } from '../ApiService';
 import { BOUNDS, MockBackend } from '../mock/MockBackend';
+import { mockDestinationPoints, mockMonitorPoints } from '../mock/partners';
 import { inBbox } from '../../domain/geo';
 import { HttpTransport, MockTransport } from '../transport';
 
@@ -203,4 +204,60 @@ it('mockOsrm is false and setMockOsrm is a safe no-op on HttpTransport', () => {
   expect(httpApi.mockOsrm).toBe(false);
   httpApi.setMockOsrm(true);
   expect(httpApi.mockOsrm).toBe(false);
+});
+
+it('partner mocks mirror live JelajahLokal catalog and DonorKita schedule profile', () => {
+  const t0 = Date.parse('2026-12-12T14:34:00Z');
+  const combined = new Map(
+    [...mockMonitorPoints(t0), ...mockMonitorPoints(t0 + 30000)].map((p) => [p.id, p]),
+  );
+  expect(combined.has('tour_2')).toBe(false);
+  for (const [id, source_id, name, category, lat, lon] of [
+    ['tour_1', '1', 'Kampung Adat Cireundeu', 'culture_history', -6.9497, 107.5375],
+    ['tour_3', '3', 'Curug Cimahi', 'nature', -6.811, 107.556],
+    ['tour_4', '4', 'Gedung Sate', 'culture_history', -6.9025, 107.6188],
+    ['tour_5', '5', 'Museum Konferensi Asia Afrika', 'culture_history', -6.9211, 107.6098],
+    ['tour_6', '6', 'Alun-Alun Bandung dan Masjid Raya', 'culture_history', -6.9218, 107.6071],
+    ['tour_7', '7', 'Jalan Braga', 'local_culinary', -6.9175, 107.6091],
+    ['tour_8', '8', 'Museum Geologi Bandung', 'culture_history', -6.9005, 107.6215],
+    ['tour_9', '9', 'Taman Vanda dan Taman Balai Kota', 'nature', -6.9094, 107.6091],
+  ] as const) {
+    expect(combined.get(id)).toMatchObject({ id, source_id, name, category, lat, lon });
+  }
+  for (let step = 0; step < 12; step++) {
+    const win = mockMonitorPoints(t0 + step * 30000);
+    expect(win).toHaveLength(11);
+    for (const cat of ['nature', 'culture_history', 'local_culinary', 'tourism_village', 'craft']) {
+      expect(win.some((p) => p.category === cat)).toBe(true);
+    }
+  }
+
+  const events = mockDestinationPoints(t0);
+  expect(events).toHaveLength(6);
+  const expectedHours = [5, 4, 5, 3, 4, 3];
+  const baseHour = Date.parse('2026-12-12T14:00:00Z');
+  events.forEach((ev, i) => {
+    const opens = Date.parse(ev.opens_at);
+    const closes = Date.parse(ev.closes_at);
+    expect(opens).toBe(baseHour + Math.floor(i / 2) * 3600000);
+    expect(closes - opens).toBe(expectedHours[i] * 3600000);
+  });
+  expect(Date.parse(events[0].opens_at)).toBeLessThanOrEqual(t0);
+  expect(Date.parse(events[0].closes_at)).toBeGreaterThan(t0);
+  expect(Date.parse(events[2].opens_at)).toBeGreaterThan(t0);
+  expect(events[5].facility_id).toBeNull();
+  expect(events.some((e) => e.capacity_per_hour === 4 && e.slots_total === 12)).toBe(true);
+  expect(events.some((e) => e.capacity_per_hour === 10 && e.slots_total === 50)).toBe(true);
+
+  const at5m = mockDestinationPoints(t0 + 5 * 60000);
+  const isEmpty = (list: typeof events, id: string) => list.find((e) => e.id === id)!.needed_blood_types.length === 0;
+  expect(isEmpty(events, 'dnr_evt_4')).not.toBe(isEmpty(events, 'dnr_evt_6'));
+  expect(isEmpty(events, 'dnr_evt_4')).not.toBe(isEmpty(at5m, 'dnr_evt_4'));
+  expect(isEmpty(events, 'dnr_evt_6')).not.toBe(isEmpty(at5m, 'dnr_evt_6'));
+
+  const exactTop = Date.parse('2026-12-12T14:00:00Z');
+  const boundaryEvents = mockDestinationPoints(exactTop);
+  expect(boundaryEvents[0].opens_at).toBe('2026-12-12T14:00:00Z');
+  expect(boundaryEvents[2].opens_at).toBe('2026-12-12T15:00:00Z');
+  expect(boundaryEvents[4].opens_at).toBe('2026-12-12T16:00:00Z');
 });
