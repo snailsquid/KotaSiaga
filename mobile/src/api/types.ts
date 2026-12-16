@@ -225,6 +225,7 @@ export interface Subscription {
   lon: number;
   radius_m: number;
   created_at: string;
+  risk_level?: RiskLevel;
 }
 
 export interface SubscriptionCreate {

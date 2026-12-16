@@ -289,16 +289,6 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   signedInRef.current = auth.signedIn;
   const canRead = useCallback(() => !ApiService.readsNeedSignIn || signedInRef.current, []);
 
-  const refreshAll = useCallback(async () => {
-    if (!canRead()) {
-      setData((d) => ({ ...d, needsSignIn: true, loaded: true }));
-      return;
-    }
-    setData((d) => ({ ...d, needsSignIn: false }));
-    await Promise.all([loadReports(), loadRisk(), loadDisasters(), loadStatus(), loadPoints()]);
-    setData((d) => ({ ...d, loaded: true }));
-  }, [canRead, loadReports, loadRisk, loadDisasters, loadStatus, loadPoints]);
-
   // ---------------------------------------------------------------- account data
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [alerts, setAlerts] = useState<Alert[]>([]);
@@ -316,12 +306,23 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   }, [auth]);
 
   useEffect(() => {
-    if (auth.signedIn) refreshAccountData();
-    else {
+    if (!auth.signedIn) {
       setSubscriptions([]);
       setAlerts([]);
     }
-  }, [auth.signedIn, refreshAccountData]);
+  }, [auth.signedIn]);
+
+  const refreshAll = useCallback(async () => {
+    if (!canRead()) {
+      setData((d) => ({ ...d, needsSignIn: true, loaded: true }));
+      return;
+    }
+    setData((d) => ({ ...d, needsSignIn: false }));
+    const jobs: Promise<unknown>[] = [loadReports(), loadRisk(), loadDisasters(), loadStatus(), loadPoints()];
+    if (signedInRef.current) jobs.push(refreshAccountData());
+    await Promise.all(jobs);
+    setData((d) => ({ ...d, loaded: true }));
+  }, [canRead, loadReports, loadRisk, loadDisasters, loadStatus, loadPoints, refreshAccountData]);
 
   // ---------------------------------------------------------------- live updates (AGENTS.md §7 mobile)
   const myReportsRef = useRef<Set<string>>(new Set());

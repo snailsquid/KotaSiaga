@@ -7,14 +7,14 @@ import { useAuth } from '../auth/AuthProvider';
 import { ApiService } from '../api/ApiService';
 import type { Subscription } from '../api/types';
 import { agoShort, formatDistance } from '../domain/format';
-import { RISK_LABEL } from '../domain/risk';
+import { RISK_LABEL, subscriptionRiskLevel } from '../domain/risk';
 import { useStore } from '../state/AppStore';
 import type { SheetEntry } from '../state/types';
 import { RiskBadge } from '../components/RiskBadge';
 import { InlineError, Muted, Row, SectionLabel, SheetHeader, styles, useAppTheme, HIT, CHIP_HIT } from './common';
 
 function subRisk(s: ReturnType<typeof useStore>, sub: Subscription) {
-  return s.data.cells.get(ApiService.cellAt(sub))?.risk_level ?? null;
+  return subscriptionRiskLevel(sub, s.data.cells);
 }
 
 // ---------------------------------------------------------------- alerts (spec §7.9, §12.10)
