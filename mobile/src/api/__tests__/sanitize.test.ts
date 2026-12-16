@@ -141,4 +141,11 @@ describe('meta, listMeta, token', () => {
     expect(t.refresh_token).toBe('r');
     expect(t.user).toEqual({ id: 'u', email: 'e@x.co', display_name: 'W' });
   });
+
+  it('subscription keeps valid risk_level and ignores invalid or absent risk_level', () => {
+    const base = { id: 'sub_1', name: 'Rumah', lat: -6.9, lon: 107.6, radius_m: 1000, created_at: '2026-12-01T00:00:00Z' };
+    expect(S.subscription({ ...base, risk_level: 'caution' })).toEqual({ ...base, risk_level: 'caution' });
+    expect(S.subscription({ ...base, risk_level: 'extreme' })).toEqual(base);
+    expect(S.subscription(base)).toEqual(base);
+  });
 });

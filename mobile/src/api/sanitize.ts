@@ -122,7 +122,9 @@ export function change(c: any): Change {
 
 export function subscription(s: any): Subscription {
   need(s && isStr(s.id) && isStr(s.name) && isNum(s.lat) && isNum(s.lon) && isNum(s.radius_m) && isStr(s.created_at), 'Subscription');
-  return { id: s.id, name: text(s.name, 60) ?? 'Area pantauan', lat: s.lat, lon: s.lon, radius_m: s.radius_m, created_at: s.created_at };
+  const out: Subscription = { id: s.id, name: text(s.name, 60) ?? 'Area pantauan', lat: s.lat, lon: s.lon, radius_m: s.radius_m, created_at: s.created_at };
+  if (oneOf(s.risk_level, RISK)) out.risk_level = s.risk_level;
+  return out;
 }
 
 export function alert(a: any): Alert {

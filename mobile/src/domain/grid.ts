@@ -1,7 +1,10 @@
 import type { Point } from '../api/types';
+import { distanceM } from './geo';
 
 export const SERVICE_AREA = { minLat: -7.1, maxLat: -6.75, minLon: 107.45, maxLon: 107.8 };
 export const CELL_SIZE_M = 500;
+/** Half the diagonal of a 500 m cell (matches core-service `CELL_HALF_DIAGONAL_M`). */
+export const CELL_HALF_DIAGONAL_M = 354;
 export const GRID_REF_LAT = -6.9;
 const M_PER_DEG_LAT = 111_320;
 const M_PER_DEG_LON = M_PER_DEG_LAT * Math.cos((GRID_REF_LAT * Math.PI) / 180);
@@ -52,5 +55,25 @@ export function cellsIn(b: { minLat: number; maxLat: number; minLon: number; max
   const hi = cellOf({ lat: clampLat(b.maxLat), lon: clampLon(b.maxLon) })!;
   const out: Cell[] = [];
   for (let row = lo.row; row <= hi.row; row++) for (let col = lo.col; col <= hi.col; col++) out.push({ row, col, id: cellId(row, col) });
+  return out;
+}
+
+/** Cells whose area touches the circle around `center` (mirrors core-service `alerts::covered_cells`). */
+export function coveredCells(center: Point, radiusM: number): Cell[] {
+  const c = cellOf(center);
+  if (!c) return [];
+  const reach = Math.ceil(radiusM / CELL_SIZE_M) + 1;
+  const maxDist = radiusM + CELL_HALF_DIAGONAL_M;
+  const out: Cell[] = [];
+  for (let dr = -reach; dr <= reach; dr++) {
+    for (let dc = -reach; dc <= reach; dc++) {
+      const row = c.row + dr;
+      const col = c.col + dc;
+      if (row < 0 || col < 0 || row >= GRID_ROWS || col >= GRID_COLS) continue;
+      const id = cellId(row, col);
+      const mid = cellCenter(id);
+      if (mid && distanceM(center, mid) <= maxDist) out.push({ row, col, id });
+    }
+  }
   return out;
 }

@@ -1,4 +1,5 @@
-import type { CellRisk, RiskLevel, WeatherCondition } from '../api/types';
+import type { CellRisk, RiskLevel, Subscription, WeatherCondition } from '../api/types';
+import { coveredCells } from './grid';
 
 export const RISK_LABEL: Record<RiskLevel, string> = { safe: 'Aman', caution: 'Waspada', danger: 'Bahaya' };
 
@@ -46,4 +47,29 @@ export function riskWhy(cell: CellRisk | null): string {
   }
   const lead = cell.risk_level === 'danger' ? 'Risiko tinggi karena ' : 'Risiko sedang karena ';
   return lead + (parts.length ? parts.join(' dan ') : 'beberapa faktor sekaligus') + '.';
+}
+
+/**
+ * Worst risk level across all grid cells touching a watched area's circle.
+ * Uses live loaded cells when the full circle is covered; otherwise prefers the server's `risk_level`.
+ */
+export function subscriptionRiskLevel(
+  sub: Pick<Subscription, 'lat' | 'lon' | 'radius_m' | 'risk_level'>,
+  cells: ReadonlyMap<string, CellRisk>,
+): RiskLevel | null {
+  const covered = coveredCells(sub, sub.radius_m);
+  if (covered.length === 0) return sub.risk_level ?? null;
+
+  let worst: RiskLevel | null = null;
+  let allLoaded = true;
+  for (const c of covered) {
+    const state = cells.get(c.id);
+    if (!state) {
+      allLoaded = false;
+      continue;
+    }
+    if (!worst || RISK_ORDER[state.risk_level] > RISK_ORDER[worst]) worst = state.risk_level;
+  }
+
+  return allLoaded ? worst : sub.risk_level ?? worst;
 }

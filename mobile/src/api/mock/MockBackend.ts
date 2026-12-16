@@ -28,8 +28,8 @@ import type {
 import { M_PER_DEG_LAT, M_PER_DEG_LON, distanceM, offset, parseBbox, inBbox } from '../../domain/geo';
 import { CATEGORIES } from '../../domain/categories';
 import { mockDestinationPoints, mockMonitorPoints } from './partners';
-import { SERVICE_AREA, cellCenter, cellOf as gridCellOf, cellsIn } from '../../domain/grid';
-import { RISK_LABEL, RISK_ORDER } from '../../domain/risk';
+import { CELL_HALF_DIAGONAL_M, SERVICE_AREA, cellCenter, cellOf as gridCellOf, cellsIn } from '../../domain/grid';
+import { RISK_LABEL, RISK_ORDER, subscriptionRiskLevel } from '../../domain/risk';
 import { STREETS, nearestStreet } from './gazetteer';
 import { config } from '../../config';
 
@@ -511,7 +511,7 @@ export class MockBackend {
   private alertSubscribers(raised: { id: string; center: Point; level: RiskLevel }[]) {
     for (const [user, list] of this.subs) {
       for (const s of list) {
-        const inside = raised.filter((r) => r.level !== 'safe' && distanceM(s, r.center) <= s.radius_m + 250);
+        const inside = raised.filter((r) => r.level !== 'safe' && distanceM(s, r.center) <= s.radius_m + CELL_HALF_DIAGONAL_M);
         if (inside.length === 0) continue;
         inside.sort((a, b) => RISK_ORDER[b.level] - RISK_ORDER[a.level] || distanceM(s, a.center) - distanceM(s, b.center));
         const { id: cellId, center, level } = inside[0];
@@ -766,6 +766,10 @@ export class MockBackend {
     this.recomputeRisk();
   }
 
+  private withSubRisk(s: Subscription): Subscription {
+    return { ...s, risk_level: subscriptionRiskLevel(s, this.cells) ?? 'safe' };
+  }
+
   private withRisk<T extends { lat: number; lon: number }>(x: T) {
     const id = cellOf(x).id;
     const c = this.cells.get(id);
@@ -983,7 +987,7 @@ export class MockBackend {
     if (method === 'GET' && path === '/subscriptions') {
       const deny = needUser();
       if (deny) return deny;
-      return ok((this.subs.get(user!) ?? []).slice(offsetN, offsetN + limit));
+      return ok((this.subs.get(user!) ?? []).slice(offsetN, offsetN + limit).map((s) => this.withSubRisk(s)));
     }
 
     if (method === 'POST' && path === '/subscriptions') {
@@ -997,7 +1001,7 @@ export class MockBackend {
       if (!(radius >= 100 && radius <= 5000)) return err(422, 'validation_error', 'radius_m 100 sampai 5000');
       const s: Subscription = { id: this.id('sub'), name: b.name.trim(), lat: b.lat, lon: b.lon, radius_m: radius, created_at: new Date().toISOString() };
       this.subs.set(user!, [...(this.subs.get(user!) ?? []), s]);
-      return ok(s, false, 201);
+      return ok(this.withSubRisk(s), false, 201);
     }
 
     // GAP: DELETE /subscriptions/{id} is not in openapi.yaml yet.
