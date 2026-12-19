@@ -305,7 +305,11 @@ export function TopologyGraph({
     const tStale = Boolean(tInt?.stale || tSt?.stale || (tInt?.latency_ms ?? 0) > 0);
     info.tourism = {
       health: !coreConnected && !intConnected ? "idle" : tDown ? "down" : tStale ? "stale" : "up",
-      mode: tInt?.mode ?? tSt?.mode ?? intState?.data?.tourism,
+      mode:
+        tInt?.mode ??
+        tSt?.mode ??
+        intState?.data?.tourism ??
+        coreState?.data?.partners?.tourism?.mode,
       badgeText: tSt ? `${tSt.items} pts` : undefined,
       detailLines: [
         `Cached destinations: ${tSt?.items ?? "—"}`,
@@ -324,7 +328,11 @@ export function TopologyGraph({
     const hStale = Boolean(hInt?.stale || hSt?.stale || (hInt?.latency_ms ?? 0) > 0);
     info.health = {
       health: !coreConnected && !intConnected ? "idle" : hDown ? "down" : hStale ? "stale" : "up",
-      mode: hInt?.mode ?? hSt?.mode ?? intState?.data?.health,
+      mode:
+        hInt?.mode ??
+        hSt?.mode ??
+        intState?.data?.health ??
+        coreState?.data?.partners?.health?.mode,
       badgeText: hSt ? `${hSt.items} evts` : undefined,
       detailLines: [
         `Cached donation events: ${hSt?.items ?? "—"}`,

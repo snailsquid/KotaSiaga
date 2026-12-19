@@ -67,6 +67,8 @@ pub struct App {
     pub limiter: Mutex<HashMap<String, (u64, u32)>>,
     seq: AtomicU64,
     auto_faults: AtomicBool,
+    tourism_mock: AtomicBool,
+    health_mock: AtomicBool,
     mock_refresh: Mutex<Option<tokio::task::JoinHandle<()>>>,
     visible_events: Mutex<Vec<String>>,
     rng: Mutex<u64>,
@@ -88,6 +90,8 @@ impl App {
             limiter: Mutex::new(HashMap::new()),
             seq: AtomicU64::new(1),
             auto_faults: AtomicBool::new(true),
+            tourism_mock: AtomicBool::new(cfg.tourism.mock),
+            health_mock: AtomicBool::new(cfg.health.mock),
             mock_refresh: Mutex::new(None),
             visible_events: Mutex::new(Vec::new()),
             rng: Mutex::new(cfg.mock_seed | 1),
@@ -101,6 +105,35 @@ impl App {
 
     pub fn set_auto_faults(&self, enabled: bool) {
         self.auto_faults.store(enabled, Ordering::Relaxed);
+    }
+
+    pub fn partner_mock(&self, service: &str) -> bool {
+        match service {
+            tourism::SERVICE => self.tourism_mock.load(Ordering::Relaxed),
+            health::SERVICE => self.health_mock.load(Ordering::Relaxed),
+            _ => false,
+        }
+    }
+
+    pub fn partner_live_configured(&self, service: &str) -> bool {
+        match service {
+            tourism::SERVICE => self.cfg.tourism.base_url.is_some(),
+            health::SERVICE => self.cfg.health.base_url.is_some(),
+            KOTASIAGA => true,
+            _ => false,
+        }
+    }
+
+    pub fn set_partner_mock(&self, service: &str, mock: bool) -> Result<(), &'static str> {
+        if !mock && !self.partner_live_configured(service) {
+            return Err("base URL mitra belum dikonfigurasi");
+        }
+        match service {
+            tourism::SERVICE => self.tourism_mock.store(mock, Ordering::Relaxed),
+            health::SERVICE => self.health_mock.store(mock, Ordering::Relaxed),
+            _ => return Err("partner tidak mendukung toggle mode"),
+        }
+        Ok(())
     }
 
     pub fn replace_mock_refresh(&self, next: Option<tokio::task::JoinHandle<()>>) {
@@ -176,12 +209,13 @@ impl App {
         service: &str,
         path: &str,
         up: &Upstream,
+        use_mock: bool,
         mock: fn(DateTime<Utc>, usize, usize) -> Value,
         now: DateTime<Utc>,
     ) -> Result<Value, (String, String)> {
         let mut pages = Paginator::new();
         while let Some(offset) = pages.next_offset() {
-            let page = match (&up.base_url, up.mock) {
+            let page = match (&up.base_url, use_mock) {
                 (Some(base), false) => {
                     let url = format!("{base}{path}?{}", page_query(offset));
                     let key = up.api_key.clone().unwrap_or_default();
@@ -285,33 +319,37 @@ impl App {
     }
 
     pub async fn refresh_tourism(&self, now: DateTime<Utc>) {
+        let use_mock = self.partner_mock(tourism::SERVICE);
         let res = self
             .fetch_partner(
                 tourism::SERVICE,
                 tourism::PATH,
                 &self.cfg.tourism,
+                use_mock,
                 tourism::mock_feed,
                 now,
             )
             .await
             .and_then(|v| tourism::parse(&v).map_err(|e| ("invalid_response".to_string(), e)))
             .map(|v| v.into_iter().filter(|d| in_area(d.lat, d.lon)).collect());
-        self.store(&self.tourism, res, now, tourism::SERVICE);
+        self.store(&self.tourism, res, now, tourism::SERVICE, use_mock);
     }
 
     pub async fn refresh_health(&self, now: DateTime<Utc>) {
+        let use_mock = self.partner_mock(health::SERVICE);
         let res = self
             .fetch_partner(
                 health::SERVICE,
                 health::PATH,
                 &self.cfg.health,
+                use_mock,
                 health::mock_events,
                 now,
             )
             .await
             .and_then(|v| health::parse(&v).map_err(|e| ("invalid_response".to_string(), e)))
             .map(|v| v.into_iter().filter(|e| in_area(e.lat, e.lon)).collect());
-        self.store(&self.health, res, now, health::SERVICE);
+        self.store(&self.health, res, now, health::SERVICE, use_mock);
         self.sync_visible_events();
     }
 
@@ -321,14 +359,19 @@ impl App {
         res: Result<Vec<T>, (String, String)>,
         now: DateTime<Utc>,
         name: &str,
+        used_mock: bool,
     ) {
         let mut f = feed.write().unwrap_or_else(|e| e.into_inner());
         match res {
             Ok(items) => {
-                let changed = f.items != items || f.stale || f.fetched_at.is_none();
+                let changed = f.items != items
+                    || f.stale
+                    || f.fetched_at.is_none()
+                    || f.mock != used_mock;
                 f.items = items;
                 f.fetched_at = Some(now);
                 f.stale = false;
+                f.mock = used_mock;
                 f.last_error = None;
                 if changed {
                     self.bump();

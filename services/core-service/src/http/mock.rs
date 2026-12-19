@@ -10,7 +10,10 @@ use super::envelope::{Envelope, Meta};
 use super::error::{ApiError, ErrorCode};
 use super::params;
 use crate::AppState;
-use crate::mock::{DisasterInputKind, MockState, SCENARIOS};
+use crate::adapters::partners::{HEALTH, TOURISM};
+use crate::mock::{
+    CorePartnerMode, CorePartnersMockState, DisasterInputKind, MockState, SCENARIOS,
+};
 use crate::reports::{Category, Report, ReportStatus};
 use crate::request_log::RequestsPage;
 use crate::risk::grid::CellId;
@@ -35,10 +38,36 @@ fn meta_from(s: &crate::engine::Snapshot) -> Meta {
     }
 }
 
+fn mock_state_for(
+    st: &AppState,
+    s: &crate::engine::Snapshot,
+) -> Result<MockState, ApiError> {
+    let mut data = s.mock.clone().ok_or_else(not_found)?;
+    data.partners = Some(CorePartnersMockState {
+        tourism: CorePartnerMode {
+            mode: if st.partners.is_mock(TOURISM) {
+                "mock"
+            } else {
+                "live"
+            },
+            live_configured: st.partners.live_configured(TOURISM),
+        },
+        health: CorePartnerMode {
+            mode: if st.partners.is_mock(HEALTH) {
+                "mock"
+            } else {
+                "live"
+            },
+            live_configured: st.partners.live_configured(HEALTH),
+        },
+    });
+    Ok(data)
+}
+
 /// Reads the published snapshot only: never takes the writer lock and never changes state.
 fn envelope(st: &AppState) -> Result<Json<Envelope<MockState>>, ApiError> {
     let s = st.engine.snapshot();
-    let data = s.mock.clone().ok_or_else(not_found)?;
+    let data = mock_state_for(st, &s)?;
     Ok(Json(Envelope {
         data,
         meta: meta_from(&s),
@@ -314,7 +343,7 @@ pub async fn inject_report(
         .ok_or_else(not_found)?
         .map_err(|m| ApiError::new(ErrorCode::ValidationError, m))?;
     let s = st.engine.snapshot();
-    let state = s.mock.clone().ok_or_else(not_found)?;
+    let state = mock_state_for(&st, &s)?;
     tracing::info!(report_id = %report.id, category = report.category.as_str(), "mock report injected");
     Ok((
         StatusCode::CREATED,
@@ -387,7 +416,7 @@ pub async fn inject_report_vote(
             }
         })?;
     let s = st.engine.snapshot();
-    let state = s.mock.clone().ok_or_else(not_found)?;
+    let state = mock_state_for(&st, &s)?;
     tracing::info!(
         report_id = %report.id,
         vote = vote.as_str(),
@@ -499,7 +528,7 @@ pub async fn inject_disaster(
         }
     };
     let s = st.engine.snapshot();
-    let state = s.mock.clone().ok_or_else(not_found)?;
+    let state = mock_state_for(&st, &s)?;
     Ok(Json(Envelope {
         data: DisasterInputResponse {
             action: action.to_string(),
@@ -515,7 +544,8 @@ pub async fn inject_disaster(
 #[derive(Deserialize)]
 pub struct UpstreamInputRequest {
     upstream: String,
-    down: bool,
+    down: Option<bool>,
+    mode: Option<String>,
     duration_s: Option<i64>,
 }
 
@@ -527,6 +557,12 @@ pub async fn set_upstream(
         return Err(not_found());
     }
     let Json(req) = body.map_err(bad_json)?;
+    if req.down.is_none() && req.mode.is_none() {
+        return Err(ApiError::new(
+            ErrorCode::ValidationError,
+            "minimal salah satu dari down atau mode harus diisi",
+        ));
+    }
     let duration_s = req.duration_s.unwrap_or(3600);
     if !(5..=3600).contains(&duration_s) {
         return Err(ApiError::new(
@@ -534,13 +570,93 @@ pub async fn set_upstream(
             "duration_s harus antara 5 dan 3600",
         ));
     }
+    let mode_mock = match req.mode.as_deref() {
+        None => None,
+        Some("mock") => Some(true),
+        Some("live") => Some(false),
+        Some(_) => {
+            return Err(ApiError::new(
+                ErrorCode::ValidationError,
+                "mode harus live atau mock",
+            ));
+        }
+    };
+    let mode_targets: &[&str] = if mode_mock.is_some() {
+        match req.upstream.as_str() {
+            TOURISM => &[TOURISM],
+            HEALTH => &[HEALTH],
+            "all" => &[TOURISM, HEALTH],
+            _ => {
+                return Err(ApiError::new(
+                    ErrorCode::ValidationError,
+                    "mode hanya mendukung tourism, health, atau all",
+                ));
+            }
+        }
+    } else {
+        &[]
+    };
+    if mode_mock == Some(false) {
+        for &target in mode_targets {
+            if !st.partners.live_configured(target) {
+                return Err(ApiError::new(
+                    ErrorCode::ValidationError,
+                    "base URL mitra belum dikonfigurasi",
+                ));
+            }
+        }
+    }
     let now = Utc::now();
-    st.engine
-        .update_mock(now, |g, w| {
-            g.set_upstream_fault(w, &req.upstream, req.down, duration_s, now)
-        })
-        .ok_or_else(not_found)?
-        .map_err(|m| ApiError::new(ErrorCode::ValidationError, m))?;
-    tracing::info!(upstream = %req.upstream, down = req.down, "mock upstream fault updated");
+    if let Some(down) = req.down {
+        st.engine
+            .update_mock(now, |g, w| {
+                g.set_upstream_fault(w, &req.upstream, down, duration_s, now)
+            })
+            .ok_or_else(not_found)?
+            .map_err(|m| ApiError::new(ErrorCode::ValidationError, m))?;
+    }
+    if let Some(use_mock) = mode_mock {
+        for &target in mode_targets {
+            st.partners
+                .set_mode(target, use_mock)
+                .map_err(|m| ApiError::new(ErrorCode::ValidationError, m))?;
+        }
+    }
+    tracing::info!(
+        upstream = %req.upstream,
+        down = ?req.down,
+        mode = ?req.mode,
+        "mock upstream input updated"
+    );
+    if mode_mock.is_some() || matches!(req.upstream.as_str(), TOURISM | HEALTH | "all") {
+        let down_list = st
+            .engine
+            .snapshot()
+            .mock
+            .as_ref()
+            .map(|m| m.upstreams_down.clone())
+            .unwrap_or_default();
+        let t_down = down_list.iter().any(|d| d == TOURISM);
+        let h_down = down_list.iter().any(|d| d == HEALTH);
+        let partners = st.partners.clone();
+        let up = st.upstream.clone();
+        let target = req.upstream.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            match target.as_str() {
+                TOURISM => partners.refresh_tourism(&up, now, t_down).await,
+                HEALTH => partners.refresh_health(&up, now, h_down).await,
+                "all" => {
+                    tokio::join!(
+                        partners.refresh_tourism(&up, now, t_down),
+                        partners.refresh_health(&up, now, h_down)
+                    );
+                }
+                _ => {}
+            }
+            let _ = tx.send(());
+        });
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(2500), rx).await;
+    }
     envelope(&st)
 }

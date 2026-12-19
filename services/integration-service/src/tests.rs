@@ -1347,3 +1347,94 @@ async fn mock_requests_excludes_polling_and_demo_assets_from_ring_buffer() {
             .any(|x| x["method"] == "POST" && x["path"] == "/api/_mock/inputs/partner")
     );
 }
+
+#[tokio::test]
+async fn runtime_partner_mode_toggle_switches_between_mock_and_live() {
+    let e = env(&[("MOCK_MODE", "true"), ("ADMIN_API_KEY", ADMIN)], true).await;
+    // Starts mocked in MOCK_MODE, with live URLs configured from test upstreams.
+    let (s, st) = call(
+        &e.app,
+        "GET",
+        "/api/_mock/state",
+        &[("x-api-key", ADMIN)],
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(st["data"]["tourism"], "mock");
+    assert_eq!(st["data"]["partners"]["tourism"]["mode"], "mock");
+    assert_eq!(st["data"]["partners"]["tourism"]["live_configured"], true);
+
+    // Switch tourism to live -> refreshes immediately from fake JelajahLokal server.
+    let (s, st) = call(
+        &e.app,
+        "POST",
+        "/api/_mock/inputs/partner",
+        &[("x-api-key", ADMIN)],
+        Some(json!({"partner": "tourism", "mode": "live"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{st}");
+    assert_eq!(st["data"]["tourism"], "live");
+    assert_eq!(st["data"]["partners"]["tourism"]["mode"], "live");
+    assert_eq!(st["data"]["health"], "mock");
+    let (s, pts) = call(&e.app, "GET", "/api/monitor-points", &[K], None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(pts["meta"]["source"], "live");
+
+    // Switch back to mock -> refreshes from mock generator.
+    let (s, st) = call(
+        &e.app,
+        "POST",
+        "/api/_mock/inputs/partner",
+        &[("x-api-key", ADMIN)],
+        Some(json!({"partner": "tourism", "mode": "mock"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{st}");
+    assert_eq!(st["data"]["tourism"], "mock");
+    let (s, pts) = call(&e.app, "GET", "/api/monitor-points", &[K], None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(pts["meta"]["source"], "mock");
+
+    // Validation: invalid mode and kotasiaga mock rejected.
+    assert_eq!(
+        call(
+            &e.app,
+            "POST",
+            "/api/_mock/inputs/partner",
+            &[("x-api-key", ADMIN)],
+            Some(json!({"partner": "tourism", "mode": "hybrid"})),
+        )
+        .await
+        .0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        call(
+            &e.app,
+            "POST",
+            "/api/_mock/inputs/partner",
+            &[("x-api-key", ADMIN)],
+            Some(json!({"partner": "kotasiaga", "mode": "mock"})),
+        )
+        .await
+        .0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+
+    // Unconfigured base URL cannot switch to live.
+    let no_live = env(&[("MOCK_MODE", "true"), ("ADMIN_API_KEY", ADMIN)], false).await;
+    assert_eq!(
+        call(
+            &no_live.app,
+            "POST",
+            "/api/_mock/inputs/partner",
+            &[("x-api-key", ADMIN)],
+            Some(json!({"partner": "tourism", "mode": "live"})),
+        )
+        .await
+        .0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+}

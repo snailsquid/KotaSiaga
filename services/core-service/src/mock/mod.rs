@@ -148,6 +148,18 @@ pub struct InjectedReportSummary {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct CorePartnerMode {
+    pub mode: &'static str,
+    pub live_configured: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CorePartnersMockState {
+    pub tourism: CorePartnerMode,
+    pub health: CorePartnerMode,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct MockState {
     pub seed: u64,
     pub tick_seconds: u64,
@@ -165,6 +177,8 @@ pub struct MockState {
     pub weather: MockWeatherSummary,
     pub active_disaster_signals: Vec<DisasterSignal>,
     pub recent_injected_reports: Vec<InjectedReportSummary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub partners: Option<CorePartnersMockState>,
 }
 
 pub struct Generator {
@@ -293,6 +307,7 @@ impl Generator {
             },
             active_disaster_signals: w.active_disasters().to_vec(),
             recent_injected_reports,
+            partners: None,
         }
     }
 

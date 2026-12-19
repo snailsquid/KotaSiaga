@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: KotaSiaga Layanan Integrasi API
-  version: 1.2.0
+  version: 1.3.0
   license:
     name: For coursework (TST x PWAM, ITB); test data only
     url: https://kotasiaga-int.arkk.dev/api/openapi.yaml
@@ -511,6 +511,10 @@ paths:
               required: [partner]
               properties:
                 partner: { type: string, enum: [tourism, health, kotasiaga, all] }
+                mode:
+                  type: string
+                  enum: [live, mock]
+                  description: 'Runtime partner feed mode for tourism, health, or all (requires configured base URL for live)'
                 down: { type: boolean }
                 duration_s: { type: integer, minimum: 5, maximum: 3600, default: 3600 }
                 latency_ms: { type: integer, minimum: 0, maximum: 10000 }
@@ -715,6 +719,7 @@ components:
       required: [mode, down, stale, latency_ms]
       properties:
         mode: { type: string, enum: [live, mock] }
+        live_configured: { type: boolean }
         down: { type: boolean }
         stale: { type: boolean }
         latency_ms: { type: integer, minimum: 0 }

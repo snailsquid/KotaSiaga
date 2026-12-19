@@ -30,6 +30,7 @@ pub struct AppState {
     pub config: std::sync::Arc<config::Config>,
     pub db: sqlx::SqlitePool,
     pub engine: std::sync::Arc<engine::Engine>,
+    pub upstream: adapters::http::Upstream,
     pub partners: std::sync::Arc<adapters::partners::Partners>,
     pub routes: std::sync::Arc<adapters::osrm::RouteSource>,
     pub requests: std::sync::Arc<request_log::RequestLog>,
@@ -136,14 +137,19 @@ async fn main() {
     if !config.mock.enabled {
         adapters::feeds::spawn_live_inputs(engine.clone(), up.clone(), &config.upstreams);
     }
-    adapters::feeds::spawn_partner_feeds(partners.clone(), engine.clone(), up, &config.upstreams);
+    adapters::feeds::spawn_partner_feeds(
+        partners.clone(),
+        engine.clone(),
+        up.clone(),
+        &config.upstreams,
+    );
     tracing::info!(
-        tourism = if partners.tourism_cfg.mock {
+        tourism = if partners.is_mock(adapters::partners::TOURISM) {
             "mock"
         } else {
             "live"
         },
-        health = if partners.health_cfg.mock {
+        health = if partners.is_mock(adapters::partners::HEALTH) {
             "mock"
         } else {
             "live"
@@ -159,6 +165,7 @@ async fn main() {
         config: std::sync::Arc::new(config),
         db,
         engine: engine.clone(),
+        upstream: up,
         partners,
         routes,
         requests,

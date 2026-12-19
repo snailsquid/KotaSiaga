@@ -639,6 +639,18 @@ export default function App() {
                     payload
                   );
                   applyIntEnvelope(ist);
+                  if (payload.mode && configRef.current.intUrl.trim()) {
+                    void apiRequest<Envelope<IntegrationStatusData>>(
+                      configRef.current,
+                      "integration",
+                      "GET",
+                      "/integration/status",
+                      undefined,
+                      false
+                    )
+                      .then(({ json: st }) => setIntStatus(st))
+                      .catch(() => {});
+                  }
                 })
               }
               onRecoverAllPartners={() =>
@@ -664,6 +676,17 @@ export default function App() {
                     "POST",
                     "/_mock/inputs/upstream",
                     { upstream, down }
+                  );
+                  applyCoreEnvelope(st);
+                })
+              }
+              onSetCoreAdapterMode={(upstream, mode) =>
+                void runAction(async () => {
+                  const st = await mutateApi<Envelope<CoreMockState>>(
+                    "core",
+                    "POST",
+                    "/_mock/inputs/upstream",
+                    { upstream, mode }
                   );
                   applyCoreEnvelope(st);
                 })

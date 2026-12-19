@@ -88,16 +88,8 @@ pub fn spawn_partner_feeds(
     let live_secs = cfg.partner_refresh_s;
     for which in [super::partners::TOURISM, super::partners::HEALTH] {
         let (p, u, e) = (partners.clone(), up.clone(), engine.clone());
-        let mocked = if which == super::partners::TOURISM {
-            p.tourism_cfg.mock || p.tourism_cfg.base_url.is_none()
-        } else {
-            p.health_cfg.mock || p.health_cfg.base_url.is_none()
-        };
-        let secs = if mocked { 30.min(live_secs) } else { live_secs };
         tokio::spawn(async move {
-            let mut t = every(secs);
             loop {
-                t.tick().await;
                 let down = e
                     .snapshot()
                     .mock
@@ -108,6 +100,12 @@ pub fn spawn_partner_feeds(
                 } else {
                     p.refresh_health(&u, Utc::now(), down).await;
                 }
+                let secs = if p.is_mock(which) {
+                    30.min(live_secs)
+                } else {
+                    live_secs
+                };
+                tokio::time::sleep(Duration::from_secs(secs)).await;
             }
         });
     }

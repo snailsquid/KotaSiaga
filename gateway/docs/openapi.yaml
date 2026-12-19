@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: KotaSiaga Smart City API
-  version: 1.3.0
+  version: 1.4.0
   license:
     name: For coursework (TST x PWAM, ITB); test data only
     url: https://2bintang1hati.stei.site/api/docs
@@ -20,6 +20,7 @@ info:
     v1.2.0 (2026-12-08, additive): controllable demo mock endpoints (`/_mock/control`,
     `/_mock/step`, `/_mock/inputs/*`) and expanded `MockState` fields.
     v1.3.0 (2026-12-11, additive): `GET /_mock/requests` live incoming/outgoing traffic buffer.
+    v1.4.0 (2026-12-19, additive): runtime partner `mode` (`live`/`mock`) toggle in `POST /_mock/inputs/upstream` and `MockState.partners`.
 
     The KotaSiaga mobile app does not call this API directly: it goes through the off-STB
     Layanan Integrasi at `https://kotasiaga-int.arkk.dev/api` (see README.txt), which combines this
@@ -949,7 +950,7 @@ paths:
   /_mock/inputs/upstream:
     post:
       tags: [mock]
-      summary: Deterministically toggle upstream fault flags
+      summary: Deterministically toggle upstream fault flags or partner live/mock mode
       operationId: setMockUpstream
       security:
         - ApiKey: []
@@ -959,12 +960,16 @@ paths:
           application/json:
             schema:
               type: object
-              required: [upstream, down]
+              required: [upstream]
               properties:
                 upstream:
                   type: string
                   enum: [open_meteo, petabencana, osrm, tourism, health, all]
                 down: { type: boolean }
+                mode:
+                  type: string
+                  enum: [live, mock]
+                  description: Runtime adapter mode for tourism, health, or all (requires configured base URL for live)
                 duration_s: { type: integer, minimum: 5, maximum: 3600, default: 3600 }
       responses:
         '200':
@@ -1479,6 +1484,18 @@ components:
         recent_injected_reports:
           type: array
           items: { $ref: '#/components/schemas/InjectedReportSummary' }
+        partners:
+          type: object
+          properties:
+            tourism: { $ref: '#/components/schemas/CorePartnerMode' }
+            health: { $ref: '#/components/schemas/CorePartnerMode' }
+
+    CorePartnerMode:
+      type: object
+      required: [mode, live_configured]
+      properties:
+        mode: { type: string, enum: [live, mock] }
+        live_configured: { type: boolean }
 
     MockRequestEntry:
       type: object

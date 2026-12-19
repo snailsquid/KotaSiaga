@@ -3,6 +3,7 @@
 //!
 
 use std::sync::RwLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use chrono::{DateTime, Utc};
@@ -68,6 +69,8 @@ pub struct Partner {
 pub struct Partners {
     pub tourism_cfg: Partner,
     pub health_cfg: Partner,
+    tourism_mock: AtomicBool,
+    health_mock: AtomicBool,
     pub tourism: RwLock<Feed<MonitorPoint>>,
     pub health: RwLock<Feed<DestinationPoint>>,
 }
@@ -76,12 +79,44 @@ type MockFn = fn(DateTime<Utc>, usize, usize) -> Value;
 
 impl Partners {
     pub fn new(tourism: Partner, health: Partner) -> Self {
+        let t_mock = tourism.mock || tourism.base_url.is_none();
+        let h_mock = health.mock || health.base_url.is_none();
         Self {
-            tourism: RwLock::new(Feed::new(tourism.mock)),
-            health: RwLock::new(Feed::new(health.mock)),
+            tourism: RwLock::new(Feed::new(t_mock)),
+            health: RwLock::new(Feed::new(h_mock)),
+            tourism_mock: AtomicBool::new(t_mock),
+            health_mock: AtomicBool::new(h_mock),
             tourism_cfg: tourism,
             health_cfg: health,
         }
+    }
+
+    pub fn is_mock(&self, service: &str) -> bool {
+        match service {
+            TOURISM => self.tourism_mock.load(Ordering::Relaxed),
+            HEALTH => self.health_mock.load(Ordering::Relaxed),
+            _ => false,
+        }
+    }
+
+    pub fn live_configured(&self, service: &str) -> bool {
+        match service {
+            TOURISM => self.tourism_cfg.base_url.is_some(),
+            HEALTH => self.health_cfg.base_url.is_some(),
+            _ => false,
+        }
+    }
+
+    pub fn set_mode(&self, service: &str, mock: bool) -> Result<(), &'static str> {
+        if !mock && !self.live_configured(service) {
+            return Err("base URL mitra belum dikonfigurasi");
+        }
+        match service {
+            TOURISM => self.tourism_mock.store(mock, Ordering::Relaxed),
+            HEALTH => self.health_mock.store(mock, Ordering::Relaxed),
+            _ => return Err("mode hanya mendukung tourism, health, atau all"),
+        }
+        Ok(())
     }
 
     pub fn monitor_points(&self) -> Feed<MonitorPoint> {
@@ -109,24 +144,35 @@ impl Partners {
     }
 
     pub async fn refresh_tourism(&self, up: &Upstream, now: DateTime<Utc>, down: bool) {
+        let use_mock = self.is_mock(TOURISM);
         let res = fetch(
             up,
             TOURISM,
             &self.tourism_cfg,
+            use_mock,
             now,
             tourism::mock_feed,
             down,
         )
         .await
         .and_then(|v| parse_destinations(&v));
-        store(&self.tourism, res, now, TOURISM);
+        store(&self.tourism, res, now, TOURISM, use_mock);
     }
 
     pub async fn refresh_health(&self, up: &Upstream, now: DateTime<Utc>, down: bool) {
-        let res = fetch(up, HEALTH, &self.health_cfg, now, health::mock_events, down)
-            .await
-            .and_then(|v| parse_events(&v));
-        store(&self.health, res, now, HEALTH);
+        let use_mock = self.is_mock(HEALTH);
+        let res = fetch(
+            up,
+            HEALTH,
+            &self.health_cfg,
+            use_mock,
+            now,
+            health::mock_events,
+            down,
+        )
+        .await
+        .and_then(|v| parse_events(&v));
+        store(&self.health, res, now, HEALTH, use_mock);
     }
 }
 
@@ -135,6 +181,7 @@ fn store<T>(
     res: Result<Vec<T>, FetchError>,
     now: DateTime<Utc>,
     name: &str,
+    used_mock: bool,
 ) {
     let mut f = feed.write().unwrap_or_else(|e| e.into_inner());
     match res {
@@ -142,6 +189,7 @@ fn store<T>(
             f.items = items;
             f.fetched_at = Some(now);
             f.stale = false;
+            f.mock = used_mock;
         }
         Err(e) => {
             tracing::warn!(partner = name, error = %e, cached = f.items.len(), "partner API failed, keeping last good copy");
@@ -154,13 +202,14 @@ async fn fetch(
     up: &Upstream,
     service: &str,
     p: &Partner,
+    use_mock: bool,
     now: DateTime<Utc>,
     mock: MockFn,
     down: bool,
 ) -> Result<Value, FetchError> {
     let mut pages = Paginator::new();
     while let Some(offset) = pages.next_offset() {
-        let page = match (&p.base_url, p.mock) {
+        let page = match (&p.base_url, use_mock) {
             (Some(base), false) if !down => {
                 let url = format!("{base}{}?{}", p.path, page_query(offset));
                 let key = p.api_key.clone().unwrap_or_default();
