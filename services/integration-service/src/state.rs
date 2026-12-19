@@ -364,10 +364,8 @@ impl App {
         let mut f = feed.write().unwrap_or_else(|e| e.into_inner());
         match res {
             Ok(items) => {
-                let changed = f.items != items
-                    || f.stale
-                    || f.fetched_at.is_none()
-                    || f.mock != used_mock;
+                let changed =
+                    f.items != items || f.stale || f.fetched_at.is_none() || f.mock != used_mock;
                 f.items = items;
                 f.fetched_at = Some(now);
                 f.stale = false;

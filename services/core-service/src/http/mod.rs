@@ -2027,9 +2027,15 @@ mod tests {
         let (s, state_v) = get_with(&st, "/api/_mock/state", Some(ADMIN)).await;
         assert_eq!(s, StatusCode::OK);
         assert_eq!(state_v["data"]["partners"]["tourism"]["mode"], "mock");
-        assert_eq!(state_v["data"]["partners"]["tourism"]["live_configured"], true);
+        assert_eq!(
+            state_v["data"]["partners"]["tourism"]["live_configured"],
+            true
+        );
         assert_eq!(state_v["data"]["partners"]["health"]["mode"], "mock");
-        assert_eq!(state_v["data"]["partners"]["health"]["live_configured"], false);
+        assert_eq!(
+            state_v["data"]["partners"]["health"]["live_configured"],
+            false
+        );
 
         // Switch tourism to live -> refreshes from fake server.
         let (s, v) = admin_post(
