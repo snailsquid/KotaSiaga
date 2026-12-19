@@ -38,10 +38,7 @@ fn meta_from(s: &crate::engine::Snapshot) -> Meta {
     }
 }
 
-fn mock_state_for(
-    st: &AppState,
-    s: &crate::engine::Snapshot,
-) -> Result<MockState, ApiError> {
+fn mock_state_for(st: &AppState, s: &crate::engine::Snapshot) -> Result<MockState, ApiError> {
     let mut data = s.mock.clone().ok_or_else(not_found)?;
     data.partners = Some(CorePartnersMockState {
         tourism: CorePartnerMode {
