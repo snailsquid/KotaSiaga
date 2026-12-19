@@ -61,12 +61,14 @@ interface InjectorPaneProps {
   onTriggerScenario: (name: string) => void;
   onUpdatePartner: (payload: {
     partner: string;
+    mode?: "live" | "mock";
     down?: boolean;
     latency_ms?: number;
     status_code?: number | null;
   }) => void;
   onRecoverAllPartners: () => void;
   onToggleCoreAdapter: (upstream: string, down: boolean) => void;
+  onSetCoreAdapterMode: (upstream: "tourism" | "health", mode: "live" | "mock") => void;
   onRecoverAllCoreAdapters: () => void;
   onApplyWeather: (payload: {
     rain_mm_h: number;
@@ -112,6 +114,7 @@ export function InjectorPane({
   onUpdatePartner,
   onRecoverAllPartners,
   onToggleCoreAdapter,
+  onSetCoreAdapterMode,
   onRecoverAllCoreAdapters,
   onApplyWeather,
   onClearStorm,
@@ -177,6 +180,50 @@ export function InjectorPane({
     if (p.stale) return <Badge variant="warn">STALE</Badge>;
     if (p.latency_ms > 0) return <Badge variant="warn">+{p.latency_ms}ms</Badge>;
     return <Badge variant="ok">UP</Badge>;
+  }
+
+  function renderModeToggle(
+    mode: "live" | "mock" | undefined,
+    liveConfigured: boolean | undefined,
+    disabled: boolean,
+    onChange: (next: "live" | "mock") => void
+  ) {
+    const canLive = liveConfigured !== false;
+    return (
+      <div
+        className="inline-flex items-center rounded border border-border bg-card p-0.5 font-mono text-[9px] uppercase"
+        role="group"
+        aria-label="Partner mode"
+      >
+        {(["mock", "live"] as const).map((m) => {
+          const active = mode === m;
+          const liveBlocked = m === "live" && !canLive;
+          return (
+            <button
+              key={m}
+              type="button"
+              disabled={disabled || active || liveBlocked}
+              title={
+                liveBlocked
+                  ? "Partner base URL is not configured in env"
+                  : `Switch partner feed to ${m.toUpperCase()}`
+              }
+              onClick={() => onChange(m)}
+              className={cn(
+                "rounded-[3px] px-1.5 py-0.5 transition-colors disabled:cursor-not-allowed",
+                active
+                  ? m === "live"
+                    ? "bg-emerald-500/20 text-emerald-300 font-semibold"
+                    : "bg-primary text-primary-foreground font-semibold"
+                  : "text-muted-foreground hover:text-foreground disabled:opacity-40"
+              )}
+            >
+              {m}
+            </button>
+          );
+        })}
+      </div>
+    );
   }
 
   return (
@@ -315,10 +362,19 @@ export function InjectorPane({
                                 {label}
                               </span>
                               {renderPartnerBadge(p)}
-                              {p?.mode && (
-                                <Badge variant="neutral" className="font-mono text-[9px] uppercase">
-                                  {p.mode}
-                                </Badge>
+                              {id === "kotasiaga" ? (
+                                p?.mode && (
+                                  <Badge variant="neutral" className="font-mono text-[9px] uppercase">
+                                    {p.mode}
+                                  </Badge>
+                                )
+                              ) : (
+                                renderModeToggle(
+                                  p?.mode,
+                                  p?.live_configured,
+                                  busy || !intKeySet || !p,
+                                  (mode) => onUpdatePartner({ partner: id, mode })
+                                )
                               )}
                             </div>
                             <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground cursor-pointer">
@@ -457,10 +513,15 @@ export function InjectorPane({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                     {CORE_ADAPTERS.map((ad) => {
                       const isDown = coreDownSet.has(ad.id);
+                      const partnerId =
+                        ad.id === "tourism" || ad.id === "health" ? ad.id : null;
+                      const partnerMode = partnerId
+                        ? coreData?.partners?.[partnerId]
+                        : undefined;
                       return (
                         <div
                           key={ad.id}
-                          className="flex items-center justify-between rounded-md border border-border bg-background px-2.5 py-1.5"
+                          className="flex items-center justify-between gap-2 rounded-md border border-border bg-background px-2.5 py-1.5"
                         >
                           <div className="min-w-0">
                             <div className="text-xs font-medium text-foreground leading-tight">
@@ -468,7 +529,14 @@ export function InjectorPane({
                             </div>
                             <div className="text-[10px] text-muted-foreground">{ad.sub}</div>
                           </div>
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {partnerId &&
+                              renderModeToggle(
+                                partnerMode?.mode,
+                                partnerMode?.live_configured,
+                                busy || !coreKeySet || !partnerMode,
+                                (mode) => onSetCoreAdapterMode(partnerId, mode)
+                              )}
                             <Badge variant={isDown ? "danger" : "ok"} className="text-[10px]">
                               {isDown ? "DOWN" : "UP"}
                             </Badge>

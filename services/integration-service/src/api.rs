@@ -850,6 +850,8 @@ fn mock_state(app: &App) -> Value {
     let hf = app.faults.snapshot(health::SERVICE);
     let kf = app.faults.snapshot(KOTASIAGA);
     let down = app.faults.down();
+    let t_mock = app.partner_mock(tourism::SERVICE);
+    let h_mock = app.partner_mock(health::SERVICE);
     let any_fault = !down.is_empty()
         || tf.status_code.is_some()
         || hf.status_code.is_some()
@@ -859,11 +861,12 @@ fn mock_state(app: &App) -> Value {
             "seed": app.cfg.mock_seed,
             "auto_faults": app.auto_faults(),
             "upstreams_down": down,
-            "tourism": if app.cfg.tourism.mock { "mock" } else { "live" },
-            "health": if app.cfg.health.mock { "mock" } else { "live" },
+            "tourism": if t_mock { "mock" } else { "live" },
+            "health": if h_mock { "mock" } else { "live" },
             "partners": {
                 "tourism": {
-                    "mode": if app.cfg.tourism.mock { "mock" } else { "live" },
+                    "mode": if t_mock { "mock" } else { "live" },
+                    "live_configured": app.partner_live_configured(tourism::SERVICE),
                     "down": tf.down,
                     "stale": t.stale,
                     "latency_ms": tf.latency_ms,
@@ -871,7 +874,8 @@ fn mock_state(app: &App) -> Value {
                     "last_error": t.last_error,
                 },
                 "health": {
-                    "mode": if app.cfg.health.mock { "mock" } else { "live" },
+                    "mode": if h_mock { "mock" } else { "live" },
+                    "live_configured": app.partner_live_configured(health::SERVICE),
                     "down": hf.down,
                     "stale": h.stale,
                     "latency_ms": hf.latency_ms,
@@ -880,6 +884,7 @@ fn mock_state(app: &App) -> Value {
                 },
                 "kotasiaga": {
                     "mode": "live",
+                    "live_configured": true,
                     "down": kf.down,
                     "stale": app.risk_is_stale(),
                     "latency_ms": kf.latency_ms,
@@ -952,6 +957,14 @@ async fn mock_partner(
             "partner harus tourism, health, kotasiaga, atau all",
         ));
     }
+    let mode_mock = match req.get("mode") {
+        None | Some(Value::Null) => None,
+        Some(v) => match v.as_str() {
+            Some("mock") => Some(true),
+            Some("live") => Some(false),
+            _ => return Err(ApiError::invalid("mode harus live atau mock")),
+        },
+    };
     let down = match req.get("down") {
         None | Some(Value::Null) => None,
         Some(v) => Some(
@@ -994,6 +1007,29 @@ async fn mock_partner(
                 .ok_or_else(|| ApiError::invalid("auto_faults harus boolean"))?,
         ),
     };
+    let mode_targets: &[&str] = if partner == "all" {
+        &[tourism::SERVICE, health::SERVICE]
+    } else if partner == KOTASIAGA {
+        &[]
+    } else {
+        &[partner]
+    };
+    if let Some(use_mock) = mode_mock {
+        if partner == KOTASIAGA && use_mock {
+            return Err(ApiError::invalid("kotasiaga hanya mendukung mode live"));
+        }
+        if !use_mock {
+            for &t in mode_targets {
+                if !app.partner_live_configured(t) {
+                    return Err(ApiError::invalid("base URL mitra belum dikonfigurasi"));
+                }
+            }
+        }
+        for &t in mode_targets {
+            app.set_partner_mock(t, use_mock)
+                .map_err(ApiError::invalid)?;
+        }
+    }
     if let Some(enabled) = auto_faults {
         app.set_auto_faults(enabled);
     }
@@ -1013,28 +1049,37 @@ async fn mock_partner(
     }
     tracing::info!(
         partner,
+        ?mode_mock,
         ?down,
         ?latency_ms,
         ?status_code,
         ?auto_faults,
         "mock partner input updated"
     );
-    if down.is_some() || latency_ms.is_some() || status_code.is_some() {
+    if mode_mock.is_some() || down.is_some() || latency_ms.is_some() || status_code.is_some() {
         let now = Utc::now();
         let target = partner.to_string();
+        let refresh_risk_after = mode_mock.is_some();
         let a = app.clone();
         let (tx, rx) = tokio::sync::oneshot::channel();
         let handle = tokio::spawn(async move {
             match target.as_str() {
                 "all" => {
-                    tokio::join!(
-                        a.refresh_tourism(now),
-                        a.refresh_health(now),
-                        a.refresh_risk()
-                    );
+                    tokio::join!(a.refresh_tourism(now), a.refresh_health(now));
+                    a.refresh_risk().await;
                 }
-                "tourism" => a.refresh_tourism(now).await,
-                "health" => a.refresh_health(now).await,
+                "tourism" => {
+                    a.refresh_tourism(now).await;
+                    if refresh_risk_after {
+                        a.refresh_risk().await;
+                    }
+                }
+                "health" => {
+                    a.refresh_health(now).await;
+                    if refresh_risk_after {
+                        a.refresh_risk().await;
+                    }
+                }
                 _ => a.refresh_risk().await,
             }
             let _ = tx.send(());

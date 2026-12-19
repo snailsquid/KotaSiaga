@@ -22,26 +22,20 @@ fn every(secs: u64) -> tokio::time::Interval {
 fn spawn_loops(app: Arc<state::App>) {
     for which in ["tourism", "health"] {
         let a = app.clone();
-        let mocked = if which == "tourism" {
-            a.cfg.tourism.mock
-        } else {
-            a.cfg.health.mock
-        };
-        let secs = if mocked {
-            30.min(a.cfg.partner_refresh_s)
-        } else {
-            a.cfg.partner_refresh_s
-        };
         tokio::spawn(async move {
-            let mut t = every(secs);
             loop {
-                t.tick().await;
                 a.maybe_fault();
                 if which == "tourism" {
                     a.refresh_tourism(Utc::now()).await;
                 } else {
                     a.refresh_health(Utc::now()).await;
                 }
+                let secs = if a.partner_mock(which) {
+                    30.min(a.cfg.partner_refresh_s)
+                } else {
+                    a.cfg.partner_refresh_s
+                };
+                tokio::time::sleep(Duration::from_secs(secs)).await;
             }
         });
     }

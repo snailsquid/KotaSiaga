@@ -57,6 +57,11 @@ export interface DisasterSignal {
   resolved_at?: string | null;
 }
 
+export interface CorePartnerMode {
+  mode: "live" | "mock";
+  live_configured: boolean;
+}
+
 export interface CoreMockState {
   seed: number;
   tick_seconds: number;
@@ -74,10 +79,15 @@ export interface CoreMockState {
   weather?: MockWeatherSummary;
   active_disaster_signals?: DisasterSignal[];
   recent_injected_reports?: InjectedReportSummary[];
+  partners?: {
+    tourism: CorePartnerMode;
+    health: CorePartnerMode;
+  };
 }
 
 export interface PartnerMockState {
   mode: "live" | "mock";
+  live_configured?: boolean;
   down: boolean;
   stale: boolean;
   latency_ms: number;

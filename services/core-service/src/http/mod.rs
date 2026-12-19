@@ -201,6 +201,7 @@ mod tests {
             config: std::sync::Arc::new(config),
             db,
             engine,
+            upstream: up,
             partners,
             routes,
             requests,
@@ -1964,5 +1965,116 @@ mod tests {
                 .iter()
                 .any(|e| e["method"] == "POST" && e["path"] == "/api/_mock/scenario")
         );
+    }
+
+    #[tokio::test]
+    async fn runtime_partner_mode_toggle_switches_between_mock_and_live() {
+        let fake_tourism = Router::new().route(
+            "/feed/destinations",
+            axum::routing::get(|| async {
+                axum::Json(serde_json::json!({
+                    "data": [{
+                        "id": "99",
+                        "name": "Live Gedung Merdeka",
+                        "category": "culture_history",
+                        "lat": -6.9211,
+                        "lon": 107.6096,
+                        "updated_at": "2026-12-19T00:00:00Z"
+                    }],
+                    "meta": {"seq": 1, "updated_at": "2026-12-19T00:00:00Z", "source": "live", "stale": false, "total": 1}
+                }))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, fake_tourism).await.unwrap() });
+
+        let tourism_url = format!("http://{addr}");
+        let config = crate::config::Config::from_lookup(|k| match k {
+            "MOCK_SEED" => Some("1".into()),
+            "MOCK_MODE" => Some("true".into()),
+            "API_KEYS" => Some(format!("tourism:{KEY}")),
+            "ADMIN_API_KEY" => Some(ADMIN.into()),
+            "JWT_SECRET" => Some(SECRET.into()),
+            "TOURISM_BASE_URL" => Some(tourism_url.clone()),
+            "OSRM_URL" => Some("http://127.0.0.1:9".into()),
+            "UPSTREAM_TIMEOUT_MS" => Some("500".into()),
+            _ => None,
+        })
+        .unwrap();
+        let engine = std::sync::Arc::new(crate::engine::Engine::new(&config, Utc::now()));
+        let db = crate::db::open(":memory:").await.unwrap();
+        engine.attach_store(
+            crate::store::Loaded::default(),
+            crate::store::spawn_writer(db.clone()),
+            Utc::now(),
+        );
+        let requests = std::sync::Arc::new(crate::request_log::RequestLog::new(true));
+        let (up, partners, routes) = crate::adapters_for(&config, requests.clone());
+        partners.refresh_tourism(&up, Utc::now(), false).await;
+        partners.refresh_health(&up, Utc::now(), false).await;
+        let st = AppState {
+            config: std::sync::Arc::new(config),
+            db,
+            engine,
+            upstream: up,
+            partners,
+            routes,
+            requests,
+        };
+
+        // Starts mocked with tourism live_configured=true, health live_configured=false.
+        let (s, state_v) = get_with(&st, "/api/_mock/state", Some(ADMIN)).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(state_v["data"]["partners"]["tourism"]["mode"], "mock");
+        assert_eq!(state_v["data"]["partners"]["tourism"]["live_configured"], true);
+        assert_eq!(state_v["data"]["partners"]["health"]["mode"], "mock");
+        assert_eq!(state_v["data"]["partners"]["health"]["live_configured"], false);
+
+        // Switch tourism to live -> refreshes from fake server.
+        let (s, v) = admin_post(
+            &st,
+            "/api/_mock/inputs/upstream",
+            serde_json::json!({"upstream": "tourism", "mode": "live"}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        assert_eq!(v["data"]["partners"]["tourism"]["mode"], "live");
+        assert!(!st.partners.monitor_points().mock);
+        let (s, pts) = get_with(&st, "/api/monitor-points", Some(KEY)).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(pts["data"][0]["id"], "tour_99");
+
+        // Switch tourism back to mock -> refreshes mock data.
+        let (s, v) = admin_post(
+            &st,
+            "/api/_mock/inputs/upstream",
+            serde_json::json!({"upstream": "tourism", "mode": "mock"}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        assert_eq!(v["data"]["partners"]["tourism"]["mode"], "mock");
+        assert!(st.partners.monitor_points().mock);
+        let (s, pts) = get_with(&st, "/api/monitor-points", Some(KEY)).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_ne!(pts["data"][0]["id"], "tour_99");
+
+        // Health has no base URL -> switching to live returns 422.
+        let (s, _) = admin_post(
+            &st,
+            "/api/_mock/inputs/upstream",
+            serde_json::json!({"upstream": "health", "mode": "live"}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+
+        // Non-partner upstream rejects mode toggle.
+        let (s, _) = admin_post(
+            &st,
+            "/api/_mock/inputs/upstream",
+            serde_json::json!({"upstream": "osrm", "mode": "live"}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
     }
 }
